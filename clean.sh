@@ -61,3 +61,4 @@ fi
 
 printf 'Removing %s\n' "$BUILD_DIR"
 rm -rf -- "$BUILD_DIR"
+rm -rf build-package/
