@@ -8,6 +8,7 @@ namespace sensorwatch
 	{
 		public:
 			explicit NotificationService(DBusClient* dbus = nullptr) : dbus_(dbus) {}
+			virtual ~NotificationService() = default;
 			void setDbus(DBusClient* d) { dbus_ = d; }
 			void setEnabled(bool e) { enabled_ = e; }
 			bool enabled() const { return enabled_; }

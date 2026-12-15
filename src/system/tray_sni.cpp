@@ -80,15 +80,6 @@ namespace sensorwatch
 			dbus_message_iter_close_container(dict, &entry);
 		}
 
-		void addDictEntryInt32(DBusMessageIter *dict, const char *key, dbus_int32_t value)
-		{
-			DBusMessageIter entry;
-			dbus_message_iter_open_container(dict, DBUS_TYPE_DICT_ENTRY, nullptr, &entry);
-			appendString(&entry, key);
-			appendVariantInt32(&entry, value);
-			dbus_message_iter_close_container(dict, &entry);
-		}
-
 		DBusHandlerResult handleIntrospect(DBusConnection *conn, DBusMessage *msg, const std::string &path)
 		{
 			if (!dbus_message_is_method_call(msg, "org.freedesktop.DBus.Introspectable", "Introspect"))

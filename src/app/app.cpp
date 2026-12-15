@@ -1177,7 +1177,13 @@ namespace sensorwatch
 			{
 				if (s->available())
 				{
-					if (!sub.empty()) sub += "  "; sub += "GPU: " + formatTemp(s->current()); break;
+					if (!sub.empty())
+					{
+						sub += "  ";
+					}
+
+					sub += "GPU: " + formatTemp(s->current());
+					break;
 				}
 			}
 			if (sub.empty())
