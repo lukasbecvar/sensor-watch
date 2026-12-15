@@ -1,0 +1,92 @@
+name: Distribute release fedora
+
+on:
+  release:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (e.g. 1.0.0). Defaults to tag name."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Build Fedora RPM package
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          dnf install -y \
+            gcc-c++ \
+            cmake \
+            ninja-build \
+            pkg-config \
+            git \
+            ca-certificates \
+            file \
+            rpm-build \
+            SDL3-devel \
+            dbus-devel \
+            libX11-devel \
+            libXext-devel \
+            libXcursor-devel \
+            libXi-devel \
+            libXrandr-devel \
+            libXScrnSaver-devel \
+            libXfixes-devel \
+            wayland-devel \
+            libxkbcommon-devel \
+            libdecor-devel \
+            libdrm-devel \
+            mesa-libgbm-devel \
+            mesa-libEGL-devel \
+            mesa-libGL-devel
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${VERSION#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSENSORWATCH_WERROR=ON \
+            -DSENSORWATCH_BUILD_TESTS=ON \
+            -DSENSORWATCH_VERSION="${{ steps.version.outputs.version }}"
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package (RPM)
+        run: cpack --config build/CPackConfig.cmake -B build/packages -G RPM
+      - name: Validate package
+        run: |
+          set -euo pipefail
+          ls -la build/packages
+          test -n "$(find build/packages -maxdepth 1 -name '*.rpm' -print -quit)"
+          rpm -qip build/packages/*.rpm
+          rpm -qlp build/packages/*.rpm
+      - name: Upload RPM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sensorwatch-rpm
+          path: build/packages/*.rpm
+          if-no-files-found: error
+      - name: Attach package to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: build/packages/*.rpm

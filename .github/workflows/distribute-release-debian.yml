@@ -1,0 +1,93 @@
+name: Distribute release debian
+
+on:
+  release:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (e.g. 1.0.0). Defaults to tag name."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Build Debian package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            git \
+            ca-certificates \
+            file \
+            dpkg-dev \
+            libsdl3-dev \
+            libdbus-1-dev \
+            libx11-dev \
+            libxext-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxrandr-dev \
+            libxss-dev \
+            libxfixes-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libdecor-0-dev \
+            libdrm-dev \
+            libgbm-dev \
+            libegl-dev \
+            libgl-dev
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          VERSION="${{ inputs.version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${VERSION#v}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSENSORWATCH_WERROR=ON \
+            -DSENSORWATCH_BUILD_TESTS=ON \
+            -DSENSORWATCH_VERSION="${{ steps.version.outputs.version }}"
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package (DEB)
+        run: cpack --config build/CPackConfig.cmake -B build/packages -G DEB
+      - name: Validate package
+        run: |
+          set -euo pipefail
+          ls -la build/packages
+          test -n "$(find build/packages -maxdepth 1 -name '*.deb' -print -quit)"
+          dpkg-deb --info build/packages/*.deb
+          dpkg-deb --contents build/packages/*.deb
+      - name: Upload DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sensorwatch-deb
+          path: build/packages/*.deb
+          if-no-files-found: error
+      - name: Attach package to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            build/packages/*.deb

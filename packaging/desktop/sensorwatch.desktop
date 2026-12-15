@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SensorWatch
+GenericName=Hardware Monitor
+Comment=Monitor CPU, GPU, storage and system temperatures
+Exec=sensorwatch
+Icon=sensorwatch
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=temperature;sensors;hardware;cpu;gpu;monitor;
+StartupNotify=true

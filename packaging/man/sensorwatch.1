@@ -1,0 +1,33 @@
+.TH SENSORWATCH 1 "2026-12-15" "SensorWatch" "User Commands"
+.SH NAME
+sensorwatch \- native Linux desktop hardware temperature monitor
+.SH SYNOPSIS
+.B sensorwatch
+[\fB\-\-minimized\fR] [\fB\-\-version\fR] [\fB\-\-help\fR]
+.SH DESCRIPTION
+.B sensorwatch
+is a native Linux desktop application for monitoring hardware temperatures.
+It displays CPU, GPU, storage, motherboard and other available sensor readings
+in a custom SDL3 interface with system tray integration.
+.PP
+The application monitors sensors in read-only mode and never modifies hardware
+settings.
+.SH OPTIONS
+.TP
+.BR \-\-minimized
+Start with the main window hidden (tray mode).
+.TP
+.BR \-\-version
+Print version information and exit.
+.TP
+.BR \-h ", " \-\-help
+Show help.
+.SH FILES
+.TP
+.I ~/.config/sensorwatch/config.toml
+User configuration.
+.TP
+.I ~/.local/share/sensorwatch/logs/
+Application logs.
+.SH AUTHOR
+SensorWatch contributors.
