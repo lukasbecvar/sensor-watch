@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(SENSORWATCH_VERSION "" CACHE STRING
-	"Project version; auto-detected from a git tag (vX.Y.Z) when empty")
+set(SENSORWATCH_VERSION "" CACHE STRING "Project version; auto-detected from a git tag (vX.Y.Z) when empty")
 
 if(SENSORWATCH_VERSION STREQUAL "")
 	find_package(Git QUIET)
@@ -41,11 +40,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 	set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
-
 option(SENSORWATCH_WERROR "Treat compiler warnings as errors" OFF)
 option(SENSORWATCH_BUILD_TESTS "Build tests" ON)
 option(SENSORWATCH_USE_SYSTEM_SDL3 "Use system SDL3 package" ON)
@@ -129,26 +126,19 @@ add_library(sensorwatch_ui STATIC
 
 target_include_directories(sensorwatch_ui PUBLIC
 	${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(sensorwatch_ui
-	PUBLIC sensorwatch_core SDL3::SDL3
-	PRIVATE sensorwatch_warnings)
-
+target_link_libraries(sensorwatch_ui PUBLIC sensorwatch_core SDL3::SDL3 PRIVATE sensorwatch_warnings)
 add_executable(sensorwatch src/main.cpp)
 target_link_libraries(sensorwatch PRIVATE sensorwatch_ui sensorwatch_core sensorwatch_warnings)
 
 include(GNUInstallDirs)
 install(TARGETS sensorwatch RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES packaging/desktop/sensorwatch.desktop
-	DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES packaging/icons/sensorwatch.svg
-	DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+install(FILES packaging/desktop/sensorwatch.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES packaging/icons/sensorwatch.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources")
-	install(DIRECTORY resources/
-		DESTINATION ${CMAKE_INSTALL_DATADIR}/sensorwatch/resources)
+	install(DIRECTORY resources/ DESTINATION ${CMAKE_INSTALL_DATADIR}/sensorwatch/resources)
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/man/sensorwatch.1")
-	install(FILES packaging/man/sensorwatch.1
-		DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+	install(FILES packaging/man/sensorwatch.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 endif()
 
 include(CTest)
@@ -156,8 +146,7 @@ if(BUILD_TESTING AND SENSORWATCH_BUILD_TESTS)
 	find_package(GTest QUIET)
 	if(NOT GTest_FOUND)
 		include(FetchContent)
-		FetchContent_Declare(googletest
-			URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz)
+		FetchContent_Declare(googletest URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz)
 		set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 		set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 		FetchContent_MakeAvailable(googletest)
