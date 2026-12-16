@@ -142,8 +142,10 @@ install(FILES packaging/desktop/sensorwatch.desktop
 	DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES packaging/icons/sensorwatch.svg
 	DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-install(DIRECTORY resources/
-	DESTINATION ${CMAKE_INSTALL_DATADIR}/sensorwatch/resources)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+	install(DIRECTORY resources/
+		DESTINATION ${CMAKE_INSTALL_DATADIR}/sensorwatch/resources)
+endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/man/sensorwatch.1")
 	install(FILES packaging/man/sensorwatch.1
 		DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)

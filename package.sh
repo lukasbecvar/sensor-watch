@@ -11,7 +11,7 @@ WERROR="${WERROR:-OFF}"
 BUILD_TESTING="${BUILD_TESTING:-ON}"
 RUN_TESTS="${RUN_TESTS:-1}"
 VERSION="${VERSION:-${SENSORWATCH_VERSION:-}}"
-DOCKER=0
+DOCKER="${DOCKER:-auto}"
 PACKAGE_GENERATORS=()
 CMAKE_EXTRA=()
 
@@ -33,14 +33,17 @@ Options:
       --no-tests            Do not build or run the test suite
       --skip-tests          Build tests but do not run them
       --docker              Build/package inside Docker (Debian image for DEB, Fedora for RPM)
+      --no-docker, --local  Build directly on the host without Docker
       --                   Pass remaining arguments directly to cmake
   -h, --help                Show this help
 
+By default, Docker is used automatically when host SDL3/DBus dev libraries are missing.
+
 Examples:
-  ./package.sh                 # auto-detect available package tools
+  ./package.sh                 # auto-detect package tools (Docker when host deps are missing)
   ./package.sh -p DEB          # only Debian package
   ./package.sh -p RPM          # only RPM package
-  ./package.sh --docker -p DEB # build DEB in Docker
+  ./package.sh --local -p DEB  # force local packaging on host
 EOF
 }
 
@@ -80,6 +83,7 @@ while (($#)); do
         --no-tests) BUILD_TESTING=OFF; RUN_TESTS=0; shift ;;
         --skip-tests) RUN_TESTS=0; shift ;;
         --docker) DOCKER=1; shift ;;
+        --no-docker|--local) DOCKER=0; shift ;;
         --) shift; CMAKE_EXTRA+=("$@"); break ;;
         -h|--help) usage; exit 0 ;;
         *) CMAKE_EXTRA+=("$1"); shift ;;
@@ -94,8 +98,20 @@ if [[ "$BUILD_TESTING" == "OFF" ]]; then
     RUN_TESTS=0
 fi
 
+if [[ -n "${SENSORWATCH_IN_DOCKER:-}" || -f /.dockerenv ]]; then
+    DOCKER=0
+elif [[ "$DOCKER" == "auto" ]]; then
+    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 dbus-1 2>/dev/null; then
+        DOCKER=0
+    elif command -v docker >/dev/null 2>&1; then
+        DOCKER=1
+    else
+        DOCKER=0
+    fi
+fi
+
 if [[ ${#PACKAGE_GENERATORS[@]} -eq 0 ]]; then
-    if ((DOCKER)); then
+    if [[ "$DOCKER" == "1" ]]; then
         PACKAGE_GENERATORS=(DEB RPM)
     else
         PACKAGE_GENERATORS=()
