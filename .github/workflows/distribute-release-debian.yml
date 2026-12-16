@@ -17,13 +17,12 @@ jobs:
   package:
     name: Build Debian package
     runs-on: ubuntu-24.04
+    container: ubuntu:26.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             build-essential \
             cmake \
             ninja-build \
@@ -47,7 +46,10 @@ jobs:
             libdrm-dev \
             libgbm-dev \
             libegl-dev \
-            libgl-dev
+            libgl-dev \
+            libgles-dev
+      - name: Checkout
+        uses: actions/checkout@v4
       - name: Resolve version
         id: version
         shell: bash
