@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-build-package}"
-PACKAGE_DIR="${PACKAGE_DIR:-dist}"
+PACKAGE_DIR="${PACKAGE_DIR:-build}"
 BUILD_TYPE="${BUILD_TYPE:-Release}"
 GENERATOR="${GENERATOR:-Ninja}"
 JOBS="${JOBS:-2}"
@@ -23,7 +23,7 @@ Build DEB and/or RPM packages from the current tree.
 
 Options:
   -b, --build-dir DIR       Build directory (default: build-package)
-  -o, --output-dir DIR      Package output directory (default: dist)
+  -o, --output-dir DIR      Package output directory (default: build)
   -t, --build-type TYPE     CMake build type (default: Release)
   -g, --generator NAME      CMake generator (default: Ninja)
   -p, --package-generator G CPack generator: DEB or RPM (repeatable; default: auto)
