@@ -301,7 +301,7 @@ namespace sensorwatch
 					addDictEntryString(&dict, "Id", "sensorwatch");
 					addDictEntryString(&dict, "Title", "SensorWatch");
 					addDictEntryString(&dict, "Status", "Active");
-					addDictEntryString(&dict, "IconName", "utilities-system-monitor");
+					addDictEntryString(&dict, "IconName", "sensorwatch");
 					addDictEntryBool(&dict, "ItemIsMenu", FALSE);
 					addDictEntryObjectPath(&dict, "Menu", menuPath_.c_str());
 				}
@@ -350,7 +350,7 @@ namespace sensorwatch
 				}
 				else if (std::strcmp(prop, "IconName") == 0)
 				{
-					appendVariantString(&r, "utilities-system-monitor");
+					appendVariantString(&r, "sensorwatch");
 				}
 				else if (std::strcmp(prop, "Title") == 0)
 				{
