@@ -49,6 +49,36 @@ namespace sensorwatch
 			return out;
 		}
 
+		float detailsHistoryButtonsY(const std::shared_ptr<Sensor>& sensor, const ui::Rect& info, bool renaming, const std::string& renameId)
+		{
+			float yy = info.y + 30.0f;
+			if (renaming && renameId == sensor->id())
+			{
+				yy = info.y + 96.0f;
+			}
+			else
+			{
+				yy += 20.0f;
+			}
+			yy += 20.0f; // ID
+			yy += 20.0f; // Source
+			yy += 20.0f; // Category
+			yy += 22.0f; // Current
+			yy += 20.0f; // Min
+			yy += 20.0f; // Max
+			if (sensor->warningThreshold())
+			{
+				yy += 20.0f;
+			}
+			if (sensor->criticalThreshold())
+			{
+				yy += 20.0f;
+			}
+			yy += 8.0f;
+			yy += 22.0f;
+			return yy;
+		}
+
 		std::string fitText(const ui::Renderer& r, std::string text, float maxW, float sizePx)
 		{
 			if (maxW <= 0.0f)
@@ -573,7 +603,7 @@ namespace sensorwatch
 					}
 				}
 
-				// details panel rename interactions
+				// details panel interactions
 				if (!showSettings_)
 				{
 					auto selectedSensor = sensors_.findById(selectedSensorId_);
@@ -611,6 +641,26 @@ namespace sensorwatch
 						{
 							beginRenameSensor(selectedSensor);
 							return;
+						}
+
+						const float by = detailsHistoryButtonsY(selectedSensor, dr.info, renamingSensor_, renameSensorId_);
+						std::vector<int> hws = {5,15,30,60};
+						float bx = dr.info.x + 10.0f;
+						for (int hw : hws)
+						{
+							ui::Rect b{bx, by, 50.0f, 24.0f};
+							if (ui::pointInRect(mx, my, b))
+							{
+								historyWindowSec_ = hw * 60;
+								if (monitor_)
+								{
+									monitor_->setHistoryWindowSeconds(historyWindowSec_);
+								}
+								config_.historyMinutesDefault = hw;
+								saveConfig();
+								return;
+							}
+							bx += 58.0f;
 						}
 					}
 				}
