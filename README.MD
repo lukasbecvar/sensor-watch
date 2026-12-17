@@ -1,6 +1,9 @@
 # Sensor Watch
 SensorWatch is a native Linux desktop hardware monitoring application written in C++20. It provides a lightweight custom dark UI for monitoring CPU, GPU, storage, motherboard, and other temperature sensors exposed by the Linux kernel.
 
+## Preview
+![preview](.github/assets/preview.png)
+
 ## Features
 - Native Linux desktop app (C++20 + SDL3 custom UI)
 - Read-only hardware monitoring (never writes to hwmon / system settings)
