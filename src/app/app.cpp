@@ -27,11 +27,13 @@ namespace sensorwatch
 	{
 		constexpr float kTitleH = 44.0f;
 		constexpr float kSidebarW = 224.0f;
+		constexpr float kSidebarCompactW = 180.0f;
+		constexpr int kCompactBelowW = 1200; // narrower windows use the compact sidebar
 		constexpr float kHeaderH = 68.0f;
 		constexpr float kStatusH = 28.0f;
 		constexpr float kPad = 20.0f;
 		constexpr float kWinBtnW = 46.0f;
-		constexpr int kMinWindowW = 1000;
+		constexpr int kMinWindowW = 760;
 		constexpr int kMinWindowH = 640;
 
 		struct HistoryRange
@@ -66,20 +68,51 @@ namespace sensorwatch
 			ui::Rect info;
 		};
 
+		float sidebarWidth(int windowW)
+		{
+			return windowW < kCompactBelowW ? kSidebarCompactW : kSidebarW;
+		}
+
 		Layout computeLayout(int windowW, int windowH)
 		{
-			const float x0 = kSidebarW + kPad;
+			const float x0 = sidebarWidth(windowW) + kPad;
 			const float y0 = kTitleH + kHeaderH;
 			const float right = static_cast<float>(windowW) - kPad;
 			const float bottom = static_cast<float>(windowH) - kStatusH - 16.0f;
-			const float rightW = std::clamp((right - x0) * 0.44f, 380.0f, 600.0f);
-			Layout l;
-			l.list = ui::Rect{x0, y0, right - x0 - rightW - 18.0f, bottom - y0};
-			const float detailsX = right - rightW;
+			const float contentW = right - x0;
+			constexpr float kGap = 14.0f;
 			constexpr float kDetailsH = 330.0f; // room for all detail rows
-			const float chartH = std::max(260.0f, (bottom - y0) - kDetailsH - 14.0f);
-			l.chart = ui::Rect{detailsX, y0, rightW, chartH};
-			l.info = ui::Rect{detailsX, y0 + chartH + 14.0f, rightW, bottom - (y0 + chartH + 14.0f)};
+			Layout l;
+
+			if (contentW >= 640.0f)
+			{
+				// two columns: sensor list | chart + details
+				const float rightW = std::clamp(contentW * 0.46f, 320.0f, 600.0f);
+				l.list = ui::Rect{x0, y0, contentW - rightW - 18.0f, bottom - y0};
+				const float detailsX = right - rightW;
+				const float chartH = std::max(260.0f, (bottom - y0) - kDetailsH - kGap);
+				l.chart = ui::Rect{detailsX, y0, rightW, chartH};
+				l.info = ui::Rect{detailsX, y0 + chartH + kGap, rightW, bottom - (y0 + chartH + kGap)};
+				return l;
+			}
+
+			// narrow window: stack list above chart (+ details when there is room)
+			const float availH = bottom - y0;
+			const float listH = std::clamp(availH * 0.42f, 170.0f, 420.0f);
+			l.list = ui::Rect{x0, y0, contentW, listH};
+			const float chartY = y0 + listH + kGap;
+			const float restH = bottom - chartY;
+			if (restH >= 260.0f + kGap + 180.0f)
+			{
+				const float chartH = std::max(260.0f, restH - kDetailsH - kGap);
+				l.chart = ui::Rect{x0, chartY, contentW, chartH};
+				l.info = ui::Rect{x0, chartY + chartH + kGap, contentW, bottom - (chartY + chartH + kGap)};
+			}
+			else
+			{
+				l.chart = ui::Rect{x0, chartY, contentW, std::max(0.0f, restH)};
+				l.info = ui::Rect{x0, bottom, contentW, 0.0f};
+			}
 			return l;
 		}
 
@@ -167,6 +200,16 @@ namespace sensorwatch
 				--end;
 			}
 			return s.substr(start, end - start);
+		}
+
+		float metaLineWidth(const ui::Renderer& r, const std::vector<std::pair<std::string, ui::Color>>& parts, float size)
+		{
+			float w = 0.0f;
+			for (std::size_t i = 0; i < parts.size(); ++i)
+			{
+				w += r.textWidth(parts[i].first, size) + (i > 0 ? 14.0f : 0.0f);
+			}
+			return w;
 		}
 
 		float drawMetaLine(ui::Renderer& r, float x, float baseline, const std::vector<std::pair<std::string, ui::Color>>& parts, const ui::Color& sepColor, float size)
@@ -854,11 +897,12 @@ namespace sensorwatch
 	{
 		ui::Renderer& r = *renderer_;
 		const float H = static_cast<float>(windowH_);
-		r.fillRect(SDL_FRect{0, kTitleH, kSidebarW, H - kTitleH}, theme_.chrome);
-		r.fillRect(SDL_FRect{kSidebarW - 1.0f, kTitleH, 1.0f, H - kTitleH}, theme_.borderSoft);
+		const float sbW = sidebarWidth(windowW_);
+		r.fillRect(SDL_FRect{0, kTitleH, sbW, H - kTitleH}, theme_.chrome);
+		r.fillRect(SDL_FRect{sbW - 1.0f, kTitleH, 1.0f, H - kTitleH}, theme_.borderSoft);
 		r.drawText("SENSORS", 26.0f, kTitleH + 20.0f, theme_.textFaint, 11.0f);
 		const float x = 12.0f;
-		const float w = kSidebarW - 24.0f;
+		const float w = sbW - 24.0f;
 		const float h = 38.0f;
 		float y = kTitleH + 42.0f;
 		for (const auto& c : kCategories)
@@ -916,9 +960,23 @@ namespace sensorwatch
 	{
 		ui::Renderer& r = *renderer_;
 		const float W = static_cast<float>(windowW_);
-		const float x = kSidebarW + kPad;
+		const float x = sidebarWidth(windowW_) + kPad;
 		const float baseline = std::round(kTitleH + kHeaderH / 2.0f + 8.0f);
-		const std::string title = showAll_ ? "Overview" : std::string(Sensor::categoryName(selectedCategory_)) + " Sensors";
+
+		// actions (laid out first so the heading can avoid them)
+		const bool compact = windowW_ < kCompactBelowW;
+		const float bh = 32.0f;
+		const float by = kTitleH + (kHeaderH - bh) / 2.0f;
+		float bx = W - kPad;
+		const ui::Rect bSettings{bx - (compact ? 88.0f : 100.0f), by, compact ? 88.0f : 100.0f, bh};
+		bx = bSettings.x - 8.0f;
+		const ui::Rect bReset{bx - (compact ? 72.0f : 124.0f), by, compact ? 72.0f : 124.0f, bh};
+		bx = bReset.x - 8.0f;
+		const ui::Rect bRefresh{bx - (compact ? 82.0f : 90.0f), by, compact ? 82.0f : 90.0f, bh};
+		const float headerMaxX = bRefresh.x - 16.0f;
+
+		const std::string fullTitle = showAll_ ? "Overview" : std::string(Sensor::categoryName(selectedCategory_)) + " Sensors";
+		const std::string title = fitText(r, fullTitle, headerMaxX - x, 22.0f);
 		r.drawText(title, x, baseline - r.textAscent(22.0f), theme_.text, 22.0f);
 
 		// inline summary next to the heading
@@ -935,19 +993,16 @@ namespace sensorwatch
 		if (crit > 0) meta.emplace_back(std::to_string(crit) + " critical", theme_.crit);
 		if (warn > 0) meta.emplace_back(std::to_string(warn) + (warn == 1 ? " warning" : " warnings"), theme_.warn);
 		if (crit == 0 && warn == 0 && !list.empty()) meta.emplace_back("all normal", theme_.good);
-		drawMetaLine(r, x + r.textWidth(title, 22.0f) + 14.0f, baseline, meta, theme_.textFaint, 12.0f);
+		// drop trailing meta parts that would run into the buttons
+		const float metaX = x + r.textWidth(title, 22.0f) + 14.0f;
+		while (!meta.empty() && metaX + metaLineWidth(r, meta, 12.0f) > headerMaxX)
+		{
+			meta.pop_back();
+		}
+		drawMetaLine(r, metaX, baseline, meta, theme_.textFaint, 12.0f);
 
-		// actions
-		const float bh = 32.0f;
-		const float by = kTitleH + (kHeaderH - bh) / 2.0f;
-		float bx = W - kPad;
-		const ui::Rect bSettings{bx - 100.0f, by, 100.0f, bh};
-		bx = bSettings.x - 8.0f;
-		const ui::Rect bReset{bx - 124.0f, by, 124.0f, bh};
-		bx = bReset.x - 8.0f;
-		const ui::Rect bRefresh{bx - 90.0f, by, 90.0f, bh};
 		ui::drawButtonEx(r, bRefresh, "Refresh", theme_, ui::ButtonKind::Secondary, hovered(bRefresh));
-		ui::drawButtonEx(r, bReset, "Reset Min/Max", theme_, ui::ButtonKind::Secondary, hovered(bReset));
+		ui::drawButtonEx(r, bReset, compact ? "Reset" : "Reset Min/Max", theme_, ui::ButtonKind::Secondary, hovered(bReset));
 		ui::drawButtonEx(r, bSettings, "Settings", theme_, showSettings_ ? ui::ButtonKind::Primary : ui::ButtonKind::Secondary, hovered(bSettings));
 		addHit(bRefresh, [this](const SDL_MouseButtonEvent&) { refreshSensors(); });
 		addHit(bReset, [this](const SDL_MouseButtonEvent&)
@@ -1097,7 +1152,7 @@ namespace sensorwatch
 		// chart card
 		const ui::Rect& c = L.chart;
 		ui::drawPanel(r, c, theme_, false);
-		const float segW = 230.0f;
+		const float segW = std::clamp(c.w * 0.5f - 20.0f, 170.0f, 230.0f);
 		const ui::Rect seg{c.x + c.w - 16.0f - segW, c.y + 14.0f, segW, 30.0f};
 		std::vector<std::string> labels;
 		int active = -1, hoverIdx = -1;
@@ -1134,9 +1189,20 @@ namespace sensorwatch
 					mx = std::max(mx, s.valueC);
 					sum += s.valueC;
 				}
+				// fall back to a shorter form (or nothing) when it would hit the status pill
+				const float minX = pillX + ui::pillWidth(r, statusText(st), 20.0f, 11.0f, true) + 12.0f;
+				const double avg = sum / static_cast<double>(samples.size());
 				char buf[96];
-				std::snprintf(buf, sizeof(buf), "min %.1f\xC2\xB0   avg %.1f\xC2\xB0   max %.1f\xC2\xB0", mn, sum / static_cast<double>(samples.size()), mx);
-				r.drawText(buf, seg.x + seg.w - r.textWidth(buf, 11.0f), c.y + 52.0f, theme_.textFaint, 11.0f);
+				std::snprintf(buf, sizeof(buf), "min %.1f\xC2\xB0   avg %.1f\xC2\xB0   max %.1f\xC2\xB0", mn, avg, mx);
+				if (seg.x + seg.w - r.textWidth(buf, 11.0f) < minX)
+				{
+					std::snprintf(buf, sizeof(buf), "%.0f / %.0f / %.0f\xC2\xB0", mn, avg, mx);
+				}
+				const float statsX = seg.x + seg.w - r.textWidth(buf, 11.0f);
+				if (statsX >= minX)
+				{
+					r.drawText(buf, statsX, c.y + 52.0f, theme_.textFaint, 11.0f);
+				}
 			}
 
 			ui::ChartOptions opt;
@@ -1286,7 +1352,7 @@ namespace sensorwatch
 			rebuildVisibleList();
 		}, false);
 
-		const float pw = std::min(760.0f, W - 80.0f);
+		const float pw = std::min(760.0f, W - (W < 900.0f ? 40.0f : 80.0f));
 		const float ph = H - kTitleH - 60.0f;
 		const ui::Rect p{std::round((W - pw) / 2.0f), kTitleH + 30.0f, pw, ph};
 		r.fillRoundRect(SDL_FRect{p.x - 6.0f, p.y + 2.0f, p.w + 12.0f, p.h + 14.0f}, 18.0f, ui::Color{0, 0, 0, 70});
@@ -1482,10 +1548,11 @@ namespace sensorwatch
 		ui::Renderer& r = *renderer_;
 		const float W = static_cast<float>(windowW_);
 		const float H = static_cast<float>(windowH_);
-		r.fillRect(SDL_FRect{kSidebarW, H - kStatusH, W - kSidebarW, kStatusH}, theme_.chrome);
-		r.fillRect(SDL_FRect{kSidebarW, H - kStatusH, W - kSidebarW, 1.0f}, theme_.borderSoft);
+		const float sbW = sidebarWidth(windowW_);
+		r.fillRect(SDL_FRect{sbW, H - kStatusH, W - sbW, kStatusH}, theme_.chrome);
+		r.fillRect(SDL_FRect{sbW, H - kStatusH, W - sbW, 1.0f}, theme_.borderSoft);
 		const float baseline = H - kStatusH / 2.0f + 4.0f;
-		drawMetaLine(r, kSidebarW + kPad, baseline, {
+		const float leftEnd = drawMetaLine(r, sbW + kPad, baseline, {
 			{std::to_string(sensors_.all().size()) + " sensors detected", theme_.textDim},
 			{"interval " + formatInterval(config_.refreshIntervalMs), theme_.textDim},
 			{"history " + historyLabel(historyWindowSec_), theme_.textDim},
@@ -1502,7 +1569,7 @@ namespace sensorwatch
 				rc = theme_.text;
 			}
 		}
-		right = fitText(r, right, W * 0.45f, 11.0f);
+		right = fitText(r, right, std::min(W * 0.45f, W - kPad - leftEnd - 24.0f), 11.0f);
 		r.drawText(right, W - kPad - r.textWidth(right, 11.0f), baseline - r.textAscent(11.0f), rc, 11.0f);
 	}
 
