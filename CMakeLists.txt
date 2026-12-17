@@ -19,7 +19,7 @@ if(SENSORWATCH_VERSION STREQUAL "")
 endif()
 
 if(SENSORWATCH_VERSION STREQUAL "")
-	set(SENSORWATCH_VERSION "1.0.0")
+	set(SENSORWATCH_VERSION "1.1.0")
 endif()
 
 string(REGEX REPLACE "^v" "" SENSORWATCH_VERSION "${SENSORWATCH_VERSION}")
@@ -27,7 +27,7 @@ string(REGEX MATCH "^[0-9]+(\.[0-9]+)*" _sw_version_match "${SENSORWATCH_VERSION
 if(_sw_version_match)
 	set(SENSORWATCH_VERSION "${_sw_version_match}")
 else()
-	set(SENSORWATCH_VERSION "1.0.0")
+	set(SENSORWATCH_VERSION "1.1.0")
 endif()
 
 project(sensorwatch

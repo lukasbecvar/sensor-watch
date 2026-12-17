@@ -66,7 +66,7 @@ Local packaging (requires packaging tools already present):
 ./package.sh
 ./package.sh -p DEB
 ./package.sh -p RPM
-./package.sh --version 1.0.0
+./package.sh --version 1.1.0
 ```
 Package outputs are written to:
 ```text
