@@ -32,6 +32,14 @@ history_minutes_default = 30
 	EXPECT_EQ(cfg.historyMinutesDefault, 30);
 }
 
+TEST(ConfigTest, HistoryAllTimeIsAccepted)
+{
+	AppConfig cfg = Config::parse("[app]\nhistory_minutes_default = 0\n");
+	EXPECT_EQ(cfg.historyMinutesDefault, 0);
+	AppConfig bad = Config::parse("[app]\nhistory_minutes_default = 7\n");
+	EXPECT_EQ(bad.historyMinutesDefault, 15);
+}
+
 TEST(ConfigTest, ParseSensorTable)
 {
 	std::string text = R"(

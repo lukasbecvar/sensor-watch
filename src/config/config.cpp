@@ -245,7 +245,7 @@ namespace sensorwatch
 		{
 			cfg.refreshIntervalMs = 60000;
 		}
-		if (cfg.historyMinutesDefault != 5 && cfg.historyMinutesDefault != 15 && cfg.historyMinutesDefault != 30 && cfg.historyMinutesDefault != 60)
+		if (cfg.historyMinutesDefault != 0 && cfg.historyMinutesDefault != 5 && cfg.historyMinutesDefault != 15 && cfg.historyMinutesDefault != 30 && cfg.historyMinutesDefault != 60)
 		{
 			cfg.historyMinutesDefault = 15;
 		}

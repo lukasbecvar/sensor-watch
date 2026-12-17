@@ -27,7 +27,7 @@ namespace sensorwatch
 		std::string logLevel = "INFO";
 		size_t logMaxBytes = 1024 * 1024;
 		int logMaxFiles = 3;
-		int historyMinutesDefault = 15; // 5/15/30/60
+		int historyMinutesDefault = 15; // 5/15/30/60, 0 = all time
 		int alarmCooldownSeconds = 60;
 		std::map<std::string, SensorConfig> sensors; // per sensor config keyed by sensor id
 	};

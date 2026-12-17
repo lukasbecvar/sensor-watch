@@ -81,7 +81,12 @@ namespace sensorwatch
 		std::lock_guard<std::mutex> lock(mu_);
 		auto it = history_.find(sensorId);
 		if (it == history_.end() || !it->second) return {};
-		return it->second->samples(std::chrono::seconds(historyWindowSec_.load()));
+		const int window = historyWindowSec_.load();
+		if (window <= 0)
+		{
+			return it->second->allSamples(); // 0 = all time
+		}
+		return it->second->samples(std::chrono::seconds(window));
 	}
 
 	void Monitor::setOnUpdate(std::function<void()> cb)

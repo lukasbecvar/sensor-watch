@@ -13,79 +13,109 @@
 #include <sstream>
 #include <iomanip>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <iostream>
 #include <csignal>
+#include <cctype>
+#include <tuple>
 
 namespace sensorwatch
 {
 	namespace fs = std::filesystem;
 	namespace
 	{
-		struct DetailsRenameRects
+		constexpr float kTitleH = 44.0f;
+		constexpr float kSidebarW = 224.0f;
+		constexpr float kHeaderH = 68.0f;
+		constexpr float kStatusH = 28.0f;
+		constexpr float kPad = 20.0f;
+		constexpr float kWinBtnW = 46.0f;
+		constexpr int kMinWindowW = 1000;
+		constexpr int kMinWindowH = 640;
+
+		struct HistoryRange
 		{
-			ui::Rect info;
-			ui::Rect renameBtn;
-			ui::Rect inputBox;
-			ui::Rect saveBtn;
-			ui::Rect cancelBtn;
-			ui::Rect resetBtn;
+			const char* label;
+			int seconds; // 0 = all time
+		};
+		constexpr HistoryRange kHistoryRanges[] = {
+			{"5m", 300}, {"15m", 900}, {"30m", 1800}, {"1h", 3600}, {"All", 0},
+		};
+		constexpr int kIntervals[] = {500, 1000, 2000, 5000, 10000};
+
+		struct CategoryItem
+		{
+			const char* name;
+			SensorCategory cat;
+			bool all;
+		};
+		const CategoryItem kCategories[] = {
+			{"Overview", SensorCategory::Other, true},
+			{"CPU", SensorCategory::CPU, false},
+			{"GPU", SensorCategory::GPU, false},
+			{"Storage", SensorCategory::Storage, false},
+			{"Motherboard", SensorCategory::Motherboard, false},
+			{"Other Sensors", SensorCategory::Other, false},
 		};
 
-		DetailsRenameRects detailsRenameRects(int windowW, int windowH)
+		struct Layout
 		{
-			const float left = static_cast<float>(windowW) - 430.0f;
-			const float top = 106.0f;
-			const float w = 410.0f;
-			const float h = 320.0f;
-			DetailsRenameRects out;
-			out.info = ui::Rect{left, top + h + 10.0f, w, static_cast<float>(windowH) - (top + h + 20.0f) - 30.0f};
-			out.renameBtn = ui::Rect{out.info.x + out.info.w - 98.0f, out.info.y + 8.0f, 88.0f, 30.0f};
-			out.inputBox = ui::Rect{out.info.x + 10.0f, out.info.y + 42.0f, out.info.w - 20.0f, 30.0f};
-			const float by = out.info.y + 80.0f;
-			out.saveBtn = ui::Rect{out.info.x + 10.0f, by, 84.0f, 32.0f};
-			out.cancelBtn = ui::Rect{out.info.x + 102.0f, by, 84.0f, 32.0f};
-			out.resetBtn = ui::Rect{out.info.x + 194.0f, by, 90.0f, 32.0f};
-			return out;
+			ui::Rect list;
+			ui::Rect chart;
+			ui::Rect info;
+		};
+
+		Layout computeLayout(int windowW, int windowH)
+		{
+			const float x0 = kSidebarW + kPad;
+			const float y0 = kTitleH + kHeaderH;
+			const float right = static_cast<float>(windowW) - kPad;
+			const float bottom = static_cast<float>(windowH) - kStatusH - 16.0f;
+			const float rightW = std::clamp((right - x0) * 0.44f, 380.0f, 600.0f);
+			Layout l;
+			l.list = ui::Rect{x0, y0, right - x0 - rightW - 18.0f, bottom - y0};
+			const float detailsX = right - rightW;
+			constexpr float kDetailsH = 330.0f; // room for all detail rows
+			const float chartH = std::max(260.0f, (bottom - y0) - kDetailsH - 14.0f);
+			l.chart = ui::Rect{detailsX, y0, rightW, chartH};
+			l.info = ui::Rect{detailsX, y0 + chartH + 14.0f, rightW, bottom - (y0 + chartH + 14.0f)};
+			return l;
 		}
 
-		float detailsHistoryButtonsY(const std::shared_ptr<Sensor>& sensor, const ui::Rect& info, bool renaming, const std::string& renameId)
+		const char* categoryShort(SensorCategory c)
 		{
-			float yy = info.y + 40.0f;
-			if (renaming && renameId == sensor->id())
+			switch (c)
 			{
-				yy = info.y + 124.0f;
+				case SensorCategory::CPU: return "CPU";
+				case SensorCategory::GPU: return "GPU";
+				case SensorCategory::Storage: return "SSD";
+				case SensorCategory::Motherboard: return "MB";
+				case SensorCategory::Other: return "SYS";
 			}
-			else
+			return "SYS";
+		}
+
+		std::string historyLabel(int seconds)
+		{
+			if (seconds <= 0)
 			{
-				yy += 24.0f;
+				return "all time";
 			}
-			yy += 20.0f; // ID
-			yy += 20.0f; // Source
-			yy += 20.0f; // Category
-			yy += 22.0f; // Current
-			yy += 20.0f; // Min
-			yy += 20.0f; // Max
-			if (sensor->warningThreshold())
+			if (seconds % 3600 == 0)
 			{
-				yy += 20.0f;
+				return std::to_string(seconds / 3600) + "h";
 			}
-			if (sensor->criticalThreshold())
-			{
-				yy += 20.0f;
-			}
-			yy += 8.0f;
-			yy += 22.0f;
-			return yy;
+			return std::to_string(seconds / 60) + "m";
 		}
 
 		std::string fitText(const ui::Renderer& r, std::string text, float maxW, float sizePx)
 		{
 			if (maxW <= 0.0f)
-			{ 
+			{
 				return std::string{};
 			}
-			if (r.textWidth(text, sizePx) <= maxW) 
+			if (r.textWidth(text, sizePx) <= maxW)
 			{
 				return text;
 			}
@@ -138,6 +168,22 @@ namespace sensorwatch
 			}
 			return s.substr(start, end - start);
 		}
+
+		float drawMetaLine(ui::Renderer& r, float x, float baseline, const std::vector<std::pair<std::string, ui::Color>>& parts, const ui::Color& sepColor, float size)
+		{
+			const float top = baseline - r.textAscent(size);
+			for (std::size_t i = 0; i < parts.size(); ++i)
+			{
+				if (i > 0)
+				{
+					r.fillCircle(x + 7.0f, baseline - r.textAscent(size) * 0.38f, 1.5f, sepColor);
+					x += 14.0f;
+				}
+				r.drawText(parts[i].first, x, top, parts[i].second, size);
+				x += r.textWidth(parts[i].first, size);
+			}
+			return x;
+		}
 	}
 
 	App::App() : alarms_(&notifications_), notifications_(&dbus_) {}
@@ -149,6 +195,14 @@ namespace sensorwatch
 		}
 		tray_.stop();
 		saveConfig();
+		if (cursorPointer_)
+		{
+			SDL_DestroyCursor(cursorPointer_);
+		}
+		if (cursorDefault_)
+		{
+			SDL_DestroyCursor(cursorDefault_);
+		}
 		if (sdlRenderer_)
 		{
 			SDL_DestroyRenderer(sdlRenderer_);
@@ -201,7 +255,8 @@ namespace sensorwatch
 		sensors_.applyConfigs(config_.sensors);
 		monitor_ = std::make_unique<Monitor>(sensors_);
 		monitor_->setIntervalMs(config_.refreshIntervalMs);
-		monitor_->setHistoryWindowSeconds(config_.historyMinutesDefault * 60);
+		historyWindowSec_ = config_.historyMinutesDefault * 60;
+		monitor_->setHistoryWindowSeconds(historyWindowSec_);
 		monitor_->setAlarmManager(&alarms_);
 		monitor_->start();
 	}
@@ -258,6 +313,71 @@ namespace sensorwatch
 		}
 	}
 
+	void App::toggleMaximized()
+	{
+		if (!window_)
+		{
+			return;
+		}
+		if (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED)
+		{
+			SDL_RestoreWindow(window_);
+		}
+		else
+		{
+			SDL_MaximizeWindow(window_);
+		}
+	}
+
+	void App::requestClose()
+	{
+		if (config_.showTray)
+		{
+			toggleWindowVisible(false);
+			Logger::instance().info("Window hidden to tray");
+		}
+		else
+		{
+			running_ = false;
+		}
+	}
+
+	void App::setMonitoringEnabled(bool enabled)
+	{
+		monitoringEnabled_ = enabled;
+		if (monitor_)
+		{
+			monitor_->setPaused(!monitoringEnabled_);
+		}
+		setStatusMessage(monitoringEnabled_ ? "Monitoring enabled" : "Monitoring paused");
+	}
+
+	void App::setHistoryWindow(int seconds)
+	{
+		historyWindowSec_ = seconds;
+		if (monitor_)
+		{
+			monitor_->setHistoryWindowSeconds(historyWindowSec_);
+		}
+		config_.historyMinutesDefault = seconds / 60;
+		saveConfig();
+	}
+
+	void App::refreshSensors()
+	{
+		cancelRenameSensor();
+		sensors_.discover();
+		sensors_.applyConfigs(config_.sensors);
+		rebuildVisibleList();
+		setStatusMessage("Sensors refreshed");
+	}
+
+	void App::setStatusMessage(const std::string& msg)
+	{
+		statusMessage_ = msg;
+		statusMessageTime_ = std::chrono::steady_clock::now();
+	}
+
 	void App::onTrayOpen()
 	{
 		SDL_Event e{};
@@ -265,17 +385,17 @@ namespace sensorwatch
 		e.user.code = 1;
 		SDL_PushEvent(&e);
 	}
-	
+
 	void App::onTrayToggleMonitoring()
 	{
 		SDL_Event e{}; e.type = SDL_EVENT_USER; e.user.code = 2; SDL_PushEvent(&e);
 	}
-	
+
 	void App::onTrayToggleAutostart()
 	{
 		SDL_Event e{}; e.type = SDL_EVENT_USER; e.user.code = 3; SDL_PushEvent(&e);
 	}
-	
+
 	void App::onTrayExit()
 	{
 		SDL_Event e{}; e.type = SDL_EVENT_USER; e.user.code = 4; SDL_PushEvent(&e);
@@ -288,8 +408,22 @@ namespace sensorwatch
 			return "N/A";
 		}
 		char buf[32];
-		std::snprintf(buf, sizeof(buf), "%.1f C", v);
+		std::snprintf(buf, sizeof(buf), "%.1f \xC2\xB0""C", v);
 		return std::string(buf);
+	}
+
+	std::string App::formatInterval(int ms) const
+	{
+		char buf[32];
+		if (ms % 1000 == 0)
+		{
+			std::snprintf(buf, sizeof(buf), "%d s", ms / 1000);
+		}
+		else
+		{
+			std::snprintf(buf, sizeof(buf), "%d ms", ms);
+		}
+		return buf;
 	}
 
 	ui::Color App::statusColor(SensorStatus st) const
@@ -309,18 +443,13 @@ namespace sensorwatch
 		return Sensor::statusName(st);
 	}
 
-	void App::rebuildVisibleList()
+	std::vector<std::shared_ptr<Sensor>> App::listedSensors() const
 	{
-		visibleRows_.clear();
-		std::vector<std::shared_ptr<Sensor>> list;
-		if (showAll_)
+		std::vector<std::shared_ptr<Sensor>> list = showAll_ ? sensors_.all() : sensors_.byCategory(selectedCategory_);
+		list.erase(std::remove_if(list.begin(), list.end(), [this](const std::shared_ptr<Sensor>& s)
 		{
-			list = sensors_.all();
-		}
-		else
-		{
-			list = sensors_.byCategory(selectedCategory_);
-		}
+			return !s || (!s->visible() && !showSettings_);
+		}), list.end());
 		std::sort(list.begin(), list.end(), [](auto& a, auto& b)
 		{
 			if (a->category() != b->category())
@@ -333,35 +462,16 @@ namespace sensorwatch
 			}
 			return a->displayName() < b->displayName();
 		});
-		for (auto& s : list)
-		{
-			if (!s)
-			{
-				continue;
-			}
-			if (!s->visible() && !showSettings_)
-			{
-				continue; // hide hidden unless settings mode
-			}
-			UiSensorRow row; row.sensor = s;
-			visibleRows_.push_back(row);
-		}
-		if (selectedSensorId_.empty() && !visibleRows_.empty())
-		{
-			selectedSensorId_ = visibleRows_.front().sensor->id();
-		}
+		return list;
 	}
 
-	float App::maxSensorScroll() const
+	void App::rebuildVisibleList()
 	{
-		const float top = 106.0f;
-		const float listH = static_cast<float>(windowH_) - top - 40.0f;
-		const float viewportH = std::max(1.0f, listH - 40.0f);
-		const float cardH = 74.0f;
-		const float cardGap = 8.0f;
-		const std::size_t n = visibleRows_.size();
-		const float contentH = (n > 0) ? (static_cast<float>(n) * cardH + static_cast<float>(n - 1) * cardGap) : 0.0f;
-		return std::max(0.0f, contentH - viewportH);
+		const auto list = listedSensors();
+		if (selectedSensorId_.empty() && !list.empty())
+		{
+			selectedSensorId_ = list.front()->id();
+		}
 	}
 
 	void App::saveConfig()
@@ -420,35 +530,83 @@ namespace sensorwatch
 			}
 			saveConfig();
 			rebuildVisibleList();
-			statusMessage_ = "Sensor renamed: " + sensor->displayName();
-			statusMessageTime_ = std::chrono::steady_clock::now();
+			setStatusMessage("Sensor renamed: " + sensor->displayName());
 		}
 		cancelRenameSensor();
 	}
 
-	void App::handleEvent(const SDL_Event& e)
+	void App::addHit(const ui::Rect& rect, std::function<void(const SDL_MouseButtonEvent&)> onClick, bool pointer)
 	{
-		if (e.type == SDL_EVENT_QUIT)
+		ui::Rect r = rect;
+		if (hitClipActive_)
 		{
-			if (config_.showTray)
+			const float x0 = std::max(r.x, hitClip_.x);
+			const float y0 = std::max(r.y, hitClip_.y);
+			const float x1 = std::min(r.x + r.w, hitClip_.x + hitClip_.w);
+			const float y1 = std::min(r.y + r.h, hitClip_.y + hitClip_.h);
+			if (x1 <= x0 || y1 <= y0)
 			{
-				toggleWindowVisible(false);
-				Logger::instance().info("Window hidden to tray");
+				return;
 			}
-			else
+			r = ui::Rect{x0, y0, x1 - x0, y1 - y0};
+		}
+		hits_.push_back(HitRegion{r, std::move(onClick), pointer});
+	}
+
+	bool App::hovered(const ui::Rect& rect) const
+	{
+		if (hoverBlocked_ || !ui::pointInRect(mouseX_, mouseY_, rect))
+		{
+			return false;
+		}
+		return !hitClipActive_ || ui::pointInRect(mouseX_, mouseY_, hitClip_);
+	}
+
+	void App::updateCursor()
+	{
+		bool pointer = false;
+		for (auto it = hits_.rbegin(); it != hits_.rend(); ++it)
+		{
+			if (ui::pointInRect(mouseX_, mouseY_, it->rect))
 			{
-				running_ = false;
+				pointer = it->pointer;
+				break;
 			}
 		}
-		else if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+		if (pointer != pointerCursor_)
 		{
-			if (config_.showTray) toggleWindowVisible(false);
-			else running_ = false;
+			pointerCursor_ = pointer;
+			SDL_Cursor* c = pointer ? cursorPointer_ : cursorDefault_;
+			if (c)
+			{
+				SDL_SetCursor(c);
+			}
+		}
+	}
+
+	void App::handleEvent(const SDL_Event& e)
+	{
+		if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+		{
+			requestClose();
 		}
 		else if (e.type == SDL_EVENT_WINDOW_RESIZED)
 		{
 			windowW_ = e.window.data1;
 			windowH_ = e.window.data2;
+		}
+		else if (e.type == SDL_EVENT_WINDOW_MAXIMIZED)
+		{
+			maximized_ = true;
+		}
+		else if (e.type == SDL_EVENT_WINDOW_RESTORED)
+		{
+			maximized_ = false;
+		}
+		else if (e.type == SDL_EVENT_WINDOW_MOUSE_LEAVE)
+		{
+			mouseX_ = -1.0f;
+			mouseY_ = -1.0f;
 		}
 		else if (e.type == SDL_EVENT_MOUSE_MOTION)
 		{
@@ -457,9 +615,16 @@ namespace sensorwatch
 		}
 		else if (e.type == SDL_EVENT_MOUSE_WHEEL)
 		{
-			if (!showSettings_)
+			if (showSettings_)
 			{
-				scrollY_ = std::clamp(scrollY_ - e.wheel.y * 30.0f, 0.0f, maxSensorScroll());
+				if (ui::pointInRect(mouseX_, mouseY_, settingsListViewport_))
+				{
+					settingsScrollY_ = std::clamp(settingsScrollY_ - e.wheel.y * 34.0f, 0.0f, settingsMaxScroll_);
+				}
+			}
+			else if (ui::pointInRect(mouseX_, mouseY_, listViewport_))
+			{
+				scrollY_ = std::clamp(scrollY_ - e.wheel.y * 40.0f, 0.0f, maxScroll_);
 			}
 		}
 		else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
@@ -467,242 +632,21 @@ namespace sensorwatch
 			if (e.button.button == SDL_BUTTON_LEFT)
 			{
 				mouseDown_ = true;
-				float mx = e.button.x;
-				float my = e.button.y;
-
-				// sidebar categories
-				float sx = 12, sy = 110;
-				float sw = 186, sh = 38;
-				struct CatBtn { const char* name; SensorCategory cat; bool all; };
-				std::vector<CatBtn> cats =
+				mouseX_ = e.button.x;
+				mouseY_ = e.button.y;
+				for (auto it = hits_.rbegin(); it != hits_.rend(); ++it)
 				{
-					{"Overview", SensorCategory::Other, true},
-					{"CPU", SensorCategory::CPU, false},
-					{"GPU", SensorCategory::GPU, false},
-					{"Storage", SensorCategory::Storage, false},
-					{"Motherboard", SensorCategory::Motherboard, false},
-					{"Other Sensors", SensorCategory::Other, false},
-				};
-				for (size_t i = 0; i < cats.size(); ++i)
-				{
-					ui::Rect r{sx, sy + i * (sh + 8), sw, sh};
-					if (ui::pointInRect(mx, my, r))
+					if (ui::pointInRect(e.button.x, e.button.y, it->rect))
 					{
-						showAll_ = cats[i].all;
-						selectedCategory_ = cats[i].cat;
-						scrollY_ = 0;
-						rebuildVisibleList();
-						return;
-					}
-				}
-
-				// title bar window controls
-				const ui::Rect bMin{(float)windowW_ - 96.0f, 0.0f, 48.0f, 40.0f};
-				const ui::Rect bClose{(float)windowW_ - 48.0f, 0.0f, 48.0f, 40.0f};
-				if (ui::pointInRect(mx, my, bMin))
-				{
-					SDL_MinimizeWindow(window_);
-					return;
-				}
-				if (ui::pointInRect(mx, my, bClose))
-				{
-					if (config_.showTray) toggleWindowVisible(false);
-					else running_ = false;
-					return;
-				}
-
-				// top bar buttons
-				ui::Rect bRefresh{(float)windowW_ - 430.0f, 50.0f, 126.0f, 36.0f};
-				ui::Rect bReset{(float)windowW_ - 294.0f, 50.0f, 136.0f, 36.0f};
-				ui::Rect bSettings{(float)windowW_ - 148.0f, 50.0f, 126.0f, 36.0f};
-				if (ui::pointInRect(mx, my, bRefresh))
-				{
-					cancelRenameSensor();
-					sensors_.discover();
-					sensors_.applyConfigs(config_.sensors);
-					statusMessage_ = "Sensors refreshed";
-					statusMessageTime_ = std::chrono::steady_clock::now();
-					rebuildVisibleList();
-					return;
-				}
-				if (ui::pointInRect(mx, my, bReset))
-				{
-					sensors_.resetMinMaxAll();
-					statusMessage_ = "Min/Max reset";
-					statusMessageTime_ = std::chrono::steady_clock::now();
-					return;
-				}
-				if (ui::pointInRect(mx, my, bSettings))
-				{
-					cancelRenameSensor();
-					showSettings_ = !showSettings_;
-					rebuildVisibleList();
-					return;
-				}
-
-				// settings panel interactions
-				if (showSettings_)
-				{
-					float px = 230.0f, py = 116.0f, pw = (float)windowW_ - 260.0f;
-					// interval buttons
-					std::vector<int> intervals = {500,1000,2000,5000,10000};
-					float bx = px + 20;
-					float by = py + 70;
-					for (int iv : intervals)
-					{
-						ui::Rect r{bx, by, 84, 36};
-						if (ui::pointInRect(mx, my, r))
+						auto action = it->onClick; // regions are rebuilt on the next frame
+						if (action)
 						{
-							config_.refreshIntervalMs = iv; applyConfigToRuntime(); saveConfig(); return;
-						}
-						bx += 92;
-					}
-					// history window
-					std::vector<int> hws = {5,15,30,60};
-					bx = px + 20; by = py + 132;
-					for (int hw : hws)
-					{
-						ui::Rect r{bx, by, 46, 26};
-						if (ui::pointInRect(mx, my, r))
-						{
-							historyWindowSec_ = hw * 60; if (monitor_) monitor_->setHistoryWindowSeconds(historyWindowSec_); config_.historyMinutesDefault = hw; saveConfig(); return;
-						}
-						bx += 52;
-					}
-					// toggles
-					ui::Rect tMon{px+20, py+188, 240, 36};
-					if (ui::pointInRect(mx, my, tMon))
-					{
-						monitoringEnabled_ = !monitoringEnabled_; if (monitor_) monitor_->setPaused(!monitoringEnabled_); return;
-					}
-					ui::Rect tNotif{px+272, py+188, 240, 36};
-					if (ui::pointInRect(mx, my, tNotif))
-					{
-						config_.enableNotifications = !config_.enableNotifications; notifications_.setEnabled(config_.enableNotifications); saveConfig(); return;
-					}
-					ui::Rect tAuto{px+20, py+232, 280, 36};
-					if (ui::pointInRect(mx, my, tAuto))
-					{
-						config_.startWithSystem = !config_.startWithSystem;
-						if (config_.startWithSystem) Autostart::enable(execPath_); else Autostart::disable();
-						saveConfig(); return;
-					}
-
-					// per-sensor visibility toggles (simple list)
-					float listY = py + 280;
-					float rowH = 24;
-					int i = 0;
-					auto all = sensors_.all();
-					std::sort(all.begin(), all.end(), [](auto& a, auto& b){ return a->displayName() < b->displayName(); });
-					for (auto& s : all)
-					{
-						ui::Rect rr{px + 20, listY + i * rowH - scrollY_*0.0f, pw - 40, rowH - 2};
-						// only in panel bounds
-						if (rr.y > py + 260 && rr.y < py + pw - 20) { /* noop */ }
-						// compute with local scroll inside settings not implemented; simple fixed window
-						if (i > 18) break;
-						if (ui::pointInRect(mx, my, rr))
-						{
-							s->setVisible(!s->visible());
-							saveConfig();
-							rebuildVisibleList();
-							return;
-						}
-						++i;
-					}
-				}
-
-				// details panel interactions
-				if (!showSettings_)
-				{
-					auto selectedSensor = sensors_.findById(selectedSensorId_);
-					if (selectedSensor)
-					{
-						const DetailsRenameRects dr = detailsRenameRects(windowW_, windowH_);
-						if (renamingSensor_ && renameSensorId_ == selectedSensor->id())
-						{
-							if (ui::pointInRect(mx, my, dr.saveBtn))
-							{
-								commitRenameSensor();
-								return;
-							}
-							if (ui::pointInRect(mx, my, dr.cancelBtn))
-							{
-								cancelRenameSensor();
-								return;
-							}
-							if (ui::pointInRect(mx, my, dr.resetBtn))
-							{
-								selectedSensor->setDisplayName("");
-								saveConfig();
-								rebuildVisibleList();
-								statusMessage_ = "Sensor name reset to default";
-								statusMessageTime_ = std::chrono::steady_clock::now();
-								cancelRenameSensor();
-								return;
-							}
-							if (ui::pointInRect(mx, my, dr.inputBox))
-							{
-								return;
-							}
-						}
-						else if (ui::pointInRect(mx, my, dr.renameBtn))
-						{
-							beginRenameSensor(selectedSensor);
-							return;
-						}
-
-						const float by = detailsHistoryButtonsY(selectedSensor, dr.info, renamingSensor_, renameSensorId_);
-						std::vector<int> hws = {5,15,30,60};
-						float bx = dr.info.x + 10.0f;
-						for (int hw : hws)
-						{
-							ui::Rect b{bx, by, 42.0f, 24.0f};
-							if (ui::pointInRect(mx, my, b))
-							{
-								historyWindowSec_ = hw * 60;
-								if (monitor_)
-								{
-									monitor_->setHistoryWindowSeconds(historyWindowSec_);
-								}
-								config_.historyMinutesDefault = hw;
-								saveConfig();
-								return;
-							}
-							bx += 48.0f;
-						}
-					}
-				}
-
-				// sensor cards
-				for (auto& row : visibleRows_)
-				{
-					if (ui::pointInRect(mx, my, row.cardRect))
-					{
-						selectedSensorId_ = row.sensor->id();
-						ui::Rect visBox{row.cardRect.x + row.cardRect.w - 28, row.cardRect.y + 8, 18, 18};
-						if (ui::pointInRect(mx, my, visBox))
-						{
-							cancelRenameSensor();
-							row.sensor->setVisible(!row.sensor->visible());
-							saveConfig();
-							rebuildVisibleList();
-						}
-						else if (e.button.clicks >= 2)
-						{
-							beginRenameSensor(row.sensor);
-						}
-						else if (renamingSensor_ && renameSensorId_ != row.sensor->id())
-						{
-							cancelRenameSensor();
+							action(e.button);
 						}
 						return;
 					}
 				}
-				if (renamingSensor_)
-				{
-					cancelRenameSensor();
-				}
+				cancelRenameSensor();
 			}
 		}
 		else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP)
@@ -751,7 +695,8 @@ namespace sensorwatch
 			{
 				if (showSettings_)
 				{
-					showSettings_ = false; rebuildVisibleList();
+					showSettings_ = false;
+					rebuildVisibleList();
 				}
 				else
 				{
@@ -765,15 +710,18 @@ namespace sensorwatch
 					beginRenameSensor(sensors_.findById(selectedSensorId_));
 				}
 			}
+			else if (e.key.key == SDLK_F11)
+			{
+				toggleMaximized();
+			}
 			else if (e.key.key == SDLK_R)
 			{
 				sensors_.resetMinMaxAll();
+				setStatusMessage("Min/Max reset");
 			}
 			else if (e.key.key == SDLK_F5)
 			{
-				sensors_.discover();
-				sensors_.applyConfigs(config_.sensors);
-				rebuildVisibleList();
+				refreshSensors();
 			}
 		}
 		else if (e.type == SDL_EVENT_USER)
@@ -784,13 +732,7 @@ namespace sensorwatch
 			}
 			else if (e.user.code == 2)
 			{
-				monitoringEnabled_ = !monitoringEnabled_;
-				if (monitor_)
-				{
-					monitor_->setPaused(!monitoringEnabled_);
-				}
-				statusMessage_ = monitoringEnabled_ ? "Monitoring enabled" : "Monitoring paused";
-				statusMessageTime_ = std::chrono::steady_clock::now();
+				setMonitoringEnabled(!monitoringEnabled_);
 			}
 			else if (e.user.code == 3)
 			{
@@ -816,293 +758,515 @@ namespace sensorwatch
 		}
 	}
 
+	void App::renderTitleBar()
+	{
+		ui::Renderer& r = *renderer_;
+		const float W = static_cast<float>(windowW_);
+		r.fillRect(SDL_FRect{0, 0, W, kTitleH}, theme_.chrome);
+		r.fillRect(SDL_FRect{0, kTitleH - 1.0f, W, 1.0f}, theme_.borderSoft);
+		const SDL_FRect logo{14.0f, (kTitleH - 24.0f) / 2.0f, 24.0f, 24.0f};
+		r.fillRoundRectGradient(logo, 7.0f, ui::mix(theme_.accent, ui::Color{255, 255, 255, 255}, 0.18f), ui::mix(theme_.accent, ui::Color{40, 60, 160, 255}, 0.35f));
+		const float lx = logo.x;
+		const float ly = logo.y;
+		r.drawPolyline({
+			SDL_FPoint{lx + 4.0f, ly + 13.0f}, SDL_FPoint{lx + 8.0f, ly + 13.0f}, SDL_FPoint{lx + 10.5f, ly + 7.0f},
+			SDL_FPoint{lx + 13.5f, ly + 18.0f}, SDL_FPoint{lx + 16.0f, ly + 11.0f}, SDL_FPoint{lx + 17.5f, ly + 13.0f},
+			SDL_FPoint{lx + 20.0f, ly + 13.0f}}, {}, ui::Color{255, 255, 255, 255}, 1.7f
+		);
+
+		// title + description on one baseline
+		const float baseline = std::round(kTitleH / 2.0f + 5.0f);
+		const float titleX = logo.x + logo.w + 11.0f;
+		r.drawText("SensorWatch", titleX, baseline - r.textAscent(15.0f), theme_.text, 15.0f);
+		const float sepX = titleX + r.textWidth("SensorWatch", 15.0f) + 10.0f;
+		r.fillRect(SDL_FRect{sepX, baseline - 11.0f, 1.0f, 12.0f}, theme_.border);
+		r.drawText("Linux Hardware Monitor", sepX + 11.0f, baseline - r.textAscent(12.0f), theme_.textDim, 12.0f);
+
+		// window controls
+		const ui::Rect bClose{W - kWinBtnW, 0.0f, kWinBtnW, kTitleH - 1.0f};
+		const ui::Rect bMax{W - kWinBtnW * 2.0f, 0.0f, kWinBtnW, kTitleH - 1.0f};
+		const ui::Rect bMin{W - kWinBtnW * 3.0f, 0.0f, kWinBtnW, kTitleH - 1.0f};
+
+		// live status pill
+		const bool live = monitoringEnabled_;
+		const std::string pillText = live ? ("Live  " + formatInterval(monitor_ ? monitor_->intervalMs() : config_.refreshIntervalMs)) : "Paused";
+		const ui::Color pillFg = live ? theme_.good : theme_.warn;
+		const float pw = ui::pillWidth(r, pillText, 22.0f, 11.0f, true);
+		const float px = bMin.x - 14.0f - pw;
+		if (px > sepX + 200.0f)
+		{
+			ui::drawPill(r, px, (kTitleH - 22.0f) / 2.0f, 22.0f, pillText, pillFg, ui::withAlpha(pillFg, 26), 11.0f, true);
+		}
+
+		const bool minHover = ui::pointInRect(mouseX_, mouseY_, bMin);
+		const bool maxHover = ui::pointInRect(mouseX_, mouseY_, bMax);
+		const bool closeHover = ui::pointInRect(mouseX_, mouseY_, bClose);
+		const ui::Color hoverBg{34, 38, 48, 255};
+		if (minHover) r.fillRect(ui::toFRect(bMin), hoverBg);
+		if (maxHover) r.fillRect(ui::toFRect(bMax), hoverBg);
+		if (closeHover) r.fillRect(ui::toFRect(bClose), ui::Color{226, 62, 62, 255});
+
+		const float cy = std::round(kTitleH / 2.0f);
+		// minimize
+		{
+			const float cx = std::round(bMin.x + bMin.w / 2.0f);
+			r.drawLineAA(cx - 5.5f, cy + 0.5f, cx + 5.5f, cy + 0.5f, minHover ? theme_.text : theme_.textDim, 1.3f);
+		}
+		// maximize / restore
+		{
+			const float cx = std::round(bMax.x + bMax.w / 2.0f);
+			const ui::Color ic = maxHover ? theme_.text : theme_.textDim;
+			if (maximized_)
+			{
+				r.strokeRoundRect(SDL_FRect{cx - 2.5f, cy - 6.5f, 9.0f, 9.0f}, 2.0f, ic, 1.3f);
+				r.fillRoundRect(SDL_FRect{cx - 6.5f, cy - 2.5f, 9.0f, 9.0f}, 2.0f, maxHover ? hoverBg : theme_.chrome);
+				r.strokeRoundRect(SDL_FRect{cx - 6.5f, cy - 2.5f, 9.0f, 9.0f}, 2.0f, ic, 1.3f);
+			}
+			else
+			{
+				r.strokeRoundRect(SDL_FRect{cx - 5.5f, cy - 5.5f, 11.0f, 11.0f}, 2.5f, ic, 1.3f);
+			}
+		}
+		// close
+		{
+			const float cx = std::round(bClose.x + bClose.w / 2.0f);
+			const ui::Color ic = closeHover ? ui::Color{255, 255, 255, 255} : theme_.textDim;
+			r.drawLineAA(cx - 5.0f, cy - 5.0f, cx + 5.0f, cy + 5.0f, ic, 1.4f);
+			r.drawLineAA(cx + 5.0f, cy - 5.0f, cx - 5.0f, cy + 5.0f, ic, 1.4f);
+		}
+
+		addHit(bMin, [this](const SDL_MouseButtonEvent&) { SDL_MinimizeWindow(window_); }, false);
+		addHit(bMax, [this](const SDL_MouseButtonEvent&) { toggleMaximized(); }, false);
+		addHit(bClose, [this](const SDL_MouseButtonEvent&) { requestClose(); }, false);
+	}
+
+	void App::renderWindowFrame()
+	{
+		if (maximized_)
+		{
+			return;
+		}
+		ui::Renderer& r = *renderer_;
+		r.drawRect(SDL_FRect{0, 0, static_cast<float>(windowW_), static_cast<float>(windowH_)}, theme_.border);
+	}
+
 	void App::renderSidebar()
 	{
 		ui::Renderer& r = *renderer_;
-		SDL_FRect side{0, 40, 210, (float)windowH_ - 40.0f};
-		r.fillRect(side, ui::Color{22, 25, 31, 255});
-		r.drawLine(210, 40, 210, (float)windowH_, theme_.border);
-		r.drawText("SensorWatch", 20, 54, theme_.text, 20.0f);
-		r.drawText("Hardware Monitor", 20, 77, theme_.textDim, 11.0f);
-		float sx = 12, sy = 110;
-		float sw = 186, sh = 38;
-		struct CatBtn
+		const float H = static_cast<float>(windowH_);
+		r.fillRect(SDL_FRect{0, kTitleH, kSidebarW, H - kTitleH}, theme_.chrome);
+		r.fillRect(SDL_FRect{kSidebarW - 1.0f, kTitleH, 1.0f, H - kTitleH}, theme_.borderSoft);
+		r.drawText("SENSORS", 26.0f, kTitleH + 20.0f, theme_.textFaint, 11.0f);
+		const float x = 12.0f;
+		const float w = kSidebarW - 24.0f;
+		const float h = 38.0f;
+		float y = kTitleH + 42.0f;
+		for (const auto& c : kCategories)
 		{
-			const char* name; SensorCategory cat; bool all;
-		};
-		std::vector<CatBtn> cats =
-		{
-			{"Overview", SensorCategory::Other, true},
-			{"CPU", SensorCategory::CPU, false},
-			{"GPU", SensorCategory::GPU, false},
-			{"Storage", SensorCategory::Storage, false},
-			{"Motherboard", SensorCategory::Motherboard, false},
-			{"Other Sensors", SensorCategory::Other, false},
-		};
-		for (size_t i = 0; i < cats.size(); ++i)
-		{
-			bool active = (cats[i].all ? showAll_ : (!showAll_ && selectedCategory_ == cats[i].cat));
-			ui::Rect rr{sx, sy + i * (sh + 8), sw, sh};
-			ui::drawButton(r, rr, cats[i].name, theme_, ui::pointInRect(mouseX_, mouseY_, rr), active);
+			const ui::Rect item{x, y, w, h};
+			const bool active = c.all ? showAll_ : (!showAll_ && selectedCategory_ == c.cat);
+			const bool hover = hovered(item);
+			if (active)
+			{
+				r.fillRoundRect(ui::toFRect(item), theme_.radiusSmall, ui::withAlpha(theme_.accent, 30));
+				r.fillRoundRect(SDL_FRect{x, y + 10.0f, 3.0f, h - 20.0f}, 1.5f, theme_.accent);
+			}
+			else if (hover)
+			{
+				r.fillRoundRect(ui::toFRect(item), theme_.radiusSmall, theme_.panelAlt);
+			}
+			r.drawText(c.name, x + 16.0f, y + (h - r.textHeight(13.0f)) / 2.0f, active || hover ? theme_.text : theme_.textDim, 13.0f);
+
+			std::size_t count = 0;
+			for (const auto& s : (c.all ? sensors_.all() : sensors_.byCategory(c.cat)))
+			{
+				if (s && s->visible())
+				{
+					++count;
+				}
+			}
+			const std::string cnt = std::to_string(count);
+			const float pw = ui::pillWidth(r, cnt, 18.0f, 11.0f);
+			ui::drawPill(r, x + w - 10.0f - pw, y + (h - 18.0f) / 2.0f, 18.0f, cnt, active ? theme_.text : theme_.textFaint, active ? ui::withAlpha(theme_.accent, 60) : theme_.panel, 11.0f);
+
+			addHit(item, [this, c](const SDL_MouseButtonEvent&)
+			{
+				cancelRenameSensor();
+				showAll_ = c.all;
+				selectedCategory_ = c.cat;
+				scrollY_ = 0.0f;
+				rebuildVisibleList();
+			});
+			y += h + 4.0f;
 		}
 
-		// Footer
-		std::string ver = std::string("v") + SENSORWATCH_VERSION;
-		r.drawText(ver, 20, (float)windowH_ - 52, theme_.textDim, 11.0f);
-		r.drawText(monitoringEnabled_ ? "Monitoring: ON" : "Monitoring: OFF", 20, (float)windowH_ - 30, monitoringEnabled_ ? theme_.good : theme_.warn, 11.0f);
+		// monitoring card
+		const ui::Rect card{12.0f, H - 102.0f, w, 88.0f};
+		ui::drawPanel(r, card, theme_, false);
+		const ui::Rect row{card.x, card.y, card.w, 44.0f};
+		r.drawText("Monitoring", card.x + 14.0f, card.y + 14.0f, theme_.text, 13.0f);
+		ui::drawToggle(r, ui::Rect{card.x + card.w - 14.0f - 36.0f, card.y + 13.0f, 36.0f, 20.0f}, monitoringEnabled_, hovered(row), theme_);
+		addHit(row, [this](const SDL_MouseButtonEvent&) { setMonitoringEnabled(!monitoringEnabled_); });
+		const std::string sub = monitoringEnabled_ ? ("Polling every " + formatInterval(config_.refreshIntervalMs)) : "Paused";
+		r.drawText(sub, card.x + 14.0f, card.y + 42.0f, monitoringEnabled_ ? theme_.textDim : theme_.warn, 11.0f);
+		r.drawText(std::string("Version ") + SENSORWATCH_VERSION, card.x + 14.0f, card.y + 62.0f, theme_.textFaint, 11.0f);
 	}
 
-	void App::renderTopBar()
+	void App::renderHeader()
 	{
 		ui::Renderer& r = *renderer_;
-		SDL_FRect titleBar{0, 0, (float)windowW_, 40};
-		r.fillRect(titleBar, ui::Color{20, 23, 29, 255});
-		r.drawLine(0, 40, (float)windowW_, 40, theme_.border);
-		r.drawText("SensorWatch", 16, 7, theme_.text, 18.0f);
-		r.drawText("Linux Hardware Monitor", 138, 12, theme_.textDim, 11.0f);
+		const float W = static_cast<float>(windowW_);
+		const float x = kSidebarW + kPad;
+		const float baseline = std::round(kTitleH + kHeaderH / 2.0f + 8.0f);
+		const std::string title = showAll_ ? "Overview" : std::string(Sensor::categoryName(selectedCategory_)) + " Sensors";
+		r.drawText(title, x, baseline - r.textAscent(22.0f), theme_.text, 22.0f);
 
-		const ui::Rect bMin{(float)windowW_ - 96.0f, 0.0f, 48.0f, 40.0f};
-		const ui::Rect bClose{(float)windowW_ - 48.0f, 0.0f, 48.0f, 40.0f};
-		const bool minHover = ui::pointInRect(mouseX_, mouseY_, bMin);
-		const bool closeHover = ui::pointInRect(mouseX_, mouseY_, bClose);
-		SDL_FRect minFr{bMin.x, bMin.y, bMin.w, bMin.h};
-		SDL_FRect closeFr{bClose.x, bClose.y, bClose.w, bClose.h};
-		r.fillRect(minFr, minHover ? ui::Color{52, 58, 70, 255} : ui::Color{20, 23, 29, 255});
-		r.fillRect(closeFr, closeHover ? ui::Color{196, 64, 64, 255} : ui::Color{20, 23, 29, 255});
-		r.drawText("-", bMin.x + 20.0f, bMin.y + 4.0f, theme_.text, 24.0f);
-		r.drawText("x", bClose.x + 19.0f, bClose.y + 5.0f, closeHover ? ui::Color{255,255,255,255} : theme_.text, 21.0f);
+		// inline summary next to the heading
+		const auto list = listedSensors();
+		int warn = 0, crit = 0;
+		for (const auto& s : list)
+		{
+			const auto st = s->status();
+			if (st == SensorStatus::Warning) ++warn;
+			if (st == SensorStatus::Critical) ++crit;
+		}
+		std::vector<std::pair<std::string, ui::Color>> meta;
+		meta.emplace_back(std::to_string(list.size()) + (list.size() == 1 ? " sensor" : " sensors"), theme_.textDim);
+		if (crit > 0) meta.emplace_back(std::to_string(crit) + " critical", theme_.crit);
+		if (warn > 0) meta.emplace_back(std::to_string(warn) + (warn == 1 ? " warning" : " warnings"), theme_.warn);
+		if (crit == 0 && warn == 0 && !list.empty()) meta.emplace_back("all normal", theme_.good);
+		drawMetaLine(r, x + r.textWidth(title, 22.0f) + 14.0f, baseline, meta, theme_.textFaint, 12.0f);
 
-		SDL_FRect top{210, 40, (float)windowW_ - 210, 56};
-		r.fillRect(top, ui::Color{24, 27, 33, 255});
-		r.drawLine(210, 96, (float)windowW_, 96, theme_.border);
-		std::string title = showAll_ ? "Overview" : std::string(Sensor::categoryName(selectedCategory_)) + " Sensors";
-		r.drawText(title, 230, 54, theme_.text, 22.0f);
-		ui::Rect bRefresh{(float)windowW_ - 430.0f, 50.0f, 126.0f, 36.0f};
-		ui::Rect bReset{(float)windowW_ - 294.0f, 50.0f, 136.0f, 36.0f};
-		ui::Rect bSettings{(float)windowW_ - 148.0f, 50.0f, 126.0f, 36.0f};
-		ui::drawButton(r, bRefresh, "Refresh", theme_, ui::pointInRect(mouseX_, mouseY_, bRefresh), false);
-		ui::drawButton(r, bReset, "Reset Min/Max", theme_, ui::pointInRect(mouseX_, mouseY_, bReset), false);
-		ui::drawButton(r, bSettings, showSettings_ ? "Close Settings" : "Settings", theme_, ui::pointInRect(mouseX_, mouseY_, bSettings), showSettings_);
+		// actions
+		const float bh = 32.0f;
+		const float by = kTitleH + (kHeaderH - bh) / 2.0f;
+		float bx = W - kPad;
+		const ui::Rect bSettings{bx - 100.0f, by, 100.0f, bh};
+		bx = bSettings.x - 8.0f;
+		const ui::Rect bReset{bx - 124.0f, by, 124.0f, bh};
+		bx = bReset.x - 8.0f;
+		const ui::Rect bRefresh{bx - 90.0f, by, 90.0f, bh};
+		ui::drawButtonEx(r, bRefresh, "Refresh", theme_, ui::ButtonKind::Secondary, hovered(bRefresh));
+		ui::drawButtonEx(r, bReset, "Reset Min/Max", theme_, ui::ButtonKind::Secondary, hovered(bReset));
+		ui::drawButtonEx(r, bSettings, "Settings", theme_, showSettings_ ? ui::ButtonKind::Primary : ui::ButtonKind::Secondary, hovered(bSettings));
+		addHit(bRefresh, [this](const SDL_MouseButtonEvent&) { refreshSensors(); });
+		addHit(bReset, [this](const SDL_MouseButtonEvent&)
+		{
+			sensors_.resetMinMaxAll();
+			setStatusMessage("Min/Max reset");
+		});
+		addHit(bSettings, [this](const SDL_MouseButtonEvent&)
+		{
+			cancelRenameSensor();
+			showSettings_ = !showSettings_;
+			settingsScrollY_ = 0.0f;
+			rebuildVisibleList();
+		});
 	}
 
 	void App::renderSensorList()
 	{
 		ui::Renderer& r = *renderer_;
-		const float left = 220.0f;
-		const float top = 106.0f;
-		const float rightPanelW = 420.0f;
-		const float listW = (float)windowW_ - left - rightPanelW - 30.0f;
-		const float listH = (float)windowH_ - top - 40.0f;
+		const Layout L = computeLayout(windowW_, windowH_);
+		const ui::Rect& area = L.list;
+		const auto list = listedSensors();
 
-		// panel background
-		ui::drawPanel(r, ui::Rect{left, top, listW, listH}, theme_, false);
-		r.drawText("Sensors", left + 10, top + 6, theme_.textDim, 12.0f);
+		const std::string section = showAll_ ? "ALL SENSORS" : (std::string(Sensor::categoryName(selectedCategory_)) + " SENSORS");
+		std::string upper = section;
+		std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+		r.drawText(upper, area.x + 2.0f, area.y, theme_.textFaint, 11.0f);
+		if (showSettings_)
+		{
+			r.drawText("hidden sensors shown", area.x + r.textWidth(upper, 11.0f) + 12.0f, area.y, theme_.textFaint, 11.0f);
+		}
 
-		SDL_Rect clip{(int)left + 1, (int)top + 28, (int)listW - 2, (int)listH - 30};
+		const ui::Rect viewport{area.x, area.y + 24.0f, area.w, area.h - 24.0f};
+		listViewport_ = viewport;
+		const float cardH = 72.0f;
+		const float gap = 10.0f;
+		const std::size_t n = list.size();
+		const float contentH = n > 0 ? static_cast<float>(n) * cardH + static_cast<float>(n - 1) * gap : 0.0f;
+		maxScroll_ = std::max(0.0f, contentH - viewport.h);
+		scrollY_ = std::clamp(scrollY_, 0.0f, maxScroll_);
+		const bool scrollable = maxScroll_ > 0.0f;
+		const float cardW = viewport.w - (scrollable ? 14.0f : 0.0f);
+
+		if (list.empty())
+		{
+			const std::string msg = "No sensors in this category";
+			r.drawText(msg, viewport.x + (viewport.w - r.textWidth(msg, 13.0f)) / 2.0f, viewport.y + 60.0f, theme_.textDim, 13.0f);
+			return;
+		}
+
+		const SDL_Rect clip{static_cast<int>(viewport.x) - 2, static_cast<int>(viewport.y), static_cast<int>(viewport.w) + 4, static_cast<int>(viewport.h)};
 		SDL_SetRenderClipRect(r.raw(), &clip);
+		hitClipActive_ = true;
+		hitClip_ = viewport;
 
-		const float cardH = 74.0f;
-		const float cardGap = 8.0f;
-		visibleRows_.clear();
-		std::vector<std::shared_ptr<Sensor>> list;
-		if (showAll_)
+		float y = viewport.y - scrollY_;
+		for (const auto& s : list)
 		{
-			list = sensors_.all();
-		}
-		else
-		{
-			list = sensors_.byCategory(selectedCategory_);
-		}
-		std::sort(list.begin(), list.end(), [](auto& a, auto& b)
-		{
-			if (a->category() != b->category())
-			{
-				return static_cast<int>(a->category()) < static_cast<int>(b->category());
-			}
-			if (a->order() != b->order())
-			{
-				return a->order() < b->order();
-			}
-			return a->displayName() < b->displayName();
-		});
-		std::vector<std::shared_ptr<Sensor>> visibleList;
-		visibleList.reserve(list.size());
-		for (auto& s : list)
-		{
-			if (!s)
+			const ui::Rect card{viewport.x, y, cardW, cardH};
+			y += cardH + gap;
+			if (card.y + card.h < viewport.y || card.y > viewport.y + viewport.h)
 			{
 				continue;
 			}
-			if (!s->visible() && !showSettings_)
-			{
-				continue;
-			}
-			visibleList.push_back(s);
-		}
-		const std::size_t nCards = visibleList.size();
-		contentHeight_ = (nCards > 0) ? (static_cast<float>(nCards) * cardH + static_cast<float>(nCards - 1) * cardGap) : 0.0f;
-		const float viewportH = std::max(1.0f, listH - 40.0f);
-		const float maxScroll = std::max(0.0f, contentHeight_ - viewportH);
-		scrollY_ = std::clamp(scrollY_, 0.0f, maxScroll);
+			const bool selected = s->id() == selectedSensorId_;
+			const bool hover = hovered(card);
+			const SDL_FRect fr = ui::toFRect(card);
+			r.fillRoundRect(fr, theme_.radius, selected ? theme_.panelAlt : (hover ? ui::mix(theme_.panel, theme_.panelAlt, 0.5f) : theme_.panel));
+			r.strokeRoundRect(fr, theme_.radius, selected ? ui::withAlpha(theme_.accent, 150) : theme_.borderSoft, selected ? 1.3f : 1.0f);
 
-		float y = top + 32 - scrollY_;
-		for (auto& s : visibleList)
-		{
-			ui::Rect card{left + 10, y, listW - 20, cardH};
-			UiSensorRow row; row.sensor = s; row.cardRect = card;
-			visibleRows_.push_back(row);
-			bool selected = (s->id() == selectedSensorId_);
-			ui::drawPanel(r, card, theme_, selected);
-			auto st = s->status();
-			ui::Color sc = statusColor(st);
-			SDL_FRect dot{card.x + 10, card.y + 12, 10, 10};
-			r.fillRect(dot, sc);
-			ui::Rect visBox{card.x + card.w - 28, card.y + 8, 18, 18};
-			std::string cur = s->available() ? formatTemp(s->current()) : "Unavailable";
+			const auto st = s->status();
+			const ui::Color sc = statusColor(st);
+			const bool dimmed = !s->visible();
+
+			// category tile
+			const SDL_FRect tile{card.x + 14.0f, card.y + (cardH - 40.0f) / 2.0f, 40.0f, 40.0f};
+			r.fillRoundRect(tile, 9.0f, ui::withAlpha(sc, 30));
+			const std::string tag = categoryShort(s->category());
+			r.drawText(tag, tile.x + (tile.w - r.textWidth(tag, 11.0f)) / 2.0f, tile.y + (tile.h - r.textHeight(11.0f)) / 2.0f, sc, 11.0f);
+
+			// visibility checkbox
+			const ui::Rect visBox{card.x + card.w - 14.0f - 18.0f, card.y + (cardH - 18.0f) / 2.0f, 18.0f, 18.0f};
+			ui::drawCheckbox(r, visBox, s->visible(), hovered(visBox), theme_);
+
+			// value + status on the right
+			const float rightEdge = visBox.x - 16.0f;
+			const std::string cur = s->available() ? formatTemp(s->current()) : "--";
 			const float curW = r.textWidth(cur, 22.0f);
-			const float rightEdge = visBox.x - 14.0f;
-			const float curX = std::max(card.x + 28.0f, rightEdge - curW);
-			r.drawText(cur, curX, card.y + 8, sc, 22.0f);
-			const float maxLeftW = curX - (card.x + 28.0f) - 12.0f;
-			const bool editingThis = (renamingSensor_ && s->id() == renameSensorId_);
+			r.drawText(cur, rightEdge - curW, card.y + 12.0f, dimmed ? theme_.textDim : theme_.text, 22.0f);
+			const std::string stText = statusText(st);
+			const float pw = ui::pillWidth(r, stText, 18.0f, 11.0f, true);
+			ui::drawPill(r, rightEdge - pw, card.y + 42.0f, 18.0f, stText, sc, ui::withAlpha(sc, 26), 11.0f, true);
+
+			// texts on the left
+			const float tx = tile.x + tile.w + 14.0f;
+			const float maxLeftW = std::min(rightEdge - curW, rightEdge - pw) - tx - 14.0f;
+			const bool editingThis = renamingSensor_ && s->id() == renameSensorId_;
 			const std::string cardTitle = editingThis ? renameBuffer_ : s->displayName();
-			r.drawText(fitText(r, cardTitle, maxLeftW, 15.0f), card.x + 28, card.y + 8, editingThis ? theme_.accent : theme_.text, 15.0f);
-			std::string sourceLine = std::string(Sensor::categoryName(s->category())) + " | " + s->source();
-			r.drawText(fitText(r, sourceLine, maxLeftW, 11.0f), card.x + 28, card.y + 30, theme_.textDim, 11.0f);
-			std::string statusLine = std::string("Status: ") + statusText(st);
-			const float statusW = r.textWidth(statusLine, 12.0f);
-			const float statusX = std::max(card.x + 28.0f, rightEdge - statusW);
-			r.drawText(statusLine, statusX, card.y + 50, sc, 12.0f);
-			std::string minmax = "MIN: " + (s->hasValue() ? formatTemp(s->minValue()) : "--") + "   MAX: " + (s->hasValue() ? formatTemp(s->maxValue()) : "--");
-			const float maxMinMaxW = statusX - (card.x + 28.0f) - 12.0f;
-			r.drawText(fitText(r, minmax, maxMinMaxW, 12.0f), card.x + 28, card.y + 50, theme_.textDim, 12.0f);
-			SDL_FRect vb{visBox.x, visBox.y, visBox.w, visBox.h};
-			r.fillRect(vb, ui::Color{20,22,28,255});
-			r.drawRect(vb, theme_.border);
-			if (s->visible())
+			r.drawText(fitText(r, cardTitle, maxLeftW, 15.0f), tx, card.y + 12.0f, editingThis ? theme_.accent : (dimmed ? theme_.textDim : theme_.text), 15.0f);
+			r.drawText(fitText(r, s->source(), maxLeftW, 11.0f), tx, card.y + 33.0f, theme_.textDim, 11.0f);
+			const std::string minmax = "min " + (s->hasValue() ? formatTemp(s->minValue()) : std::string("--")) + "   max " + (s->hasValue() ? formatTemp(s->maxValue()) : std::string("--"));
+			r.drawText(fitText(r, minmax, maxLeftW, 11.0f), tx, card.y + 50.0f, theme_.textFaint, 11.0f);
+
+			const std::shared_ptr<Sensor> sensor = s;
+			addHit(card, [this, sensor](const SDL_MouseButtonEvent& b)
 			{
-				SDL_FRect inner{visBox.x+4, visBox.y+4, visBox.w-8, visBox.h-8};
-				r.fillRect(inner, theme_.accent);
-			}
-			y += cardH + cardGap;
+				selectedSensorId_ = sensor->id();
+				if (b.clicks >= 2)
+				{
+					beginRenameSensor(sensor);
+				}
+				else if (renamingSensor_ && renameSensorId_ != sensor->id())
+				{
+					cancelRenameSensor();
+				}
+			});
+			addHit(visBox, [this, sensor](const SDL_MouseButtonEvent&)
+			{
+				cancelRenameSensor();
+				selectedSensorId_ = sensor->id();
+				sensor->setVisible(!sensor->visible());
+				saveConfig();
+				rebuildVisibleList();
+			});
 		}
 
+		hitClipActive_ = false;
 		SDL_SetRenderClipRect(r.raw(), nullptr);
 
-		// scrollbar
-		if (maxScroll > 0.0f)
+		if (scrollable)
 		{
-			float trackX = left + listW - 8;
-			float trackY = top + 30;
-			float trackH = listH - 34;
-			SDL_FRect track{trackX, trackY, 4, trackH};
-			r.fillRect(track, ui::Color{45,48,56,255});
-			float visibleRatio = viewportH / contentHeight_;
-			float thumbH = std::max(30.0f, trackH * visibleRatio);
-			float thumbY = trackY + (scrollY_ / maxScroll) * (trackH - thumbH);
-			SDL_FRect thumb{trackX, thumbY, 4, thumbH};
-			r.fillRect(thumb, theme_.accent);
+			const float trackX = viewport.x + viewport.w - 5.0f;
+			const float trackH = viewport.h;
+			const float thumbH = std::max(36.0f, trackH * (viewport.h / contentH));
+			const float thumbY = viewport.y + (scrollY_ / maxScroll_) * (trackH - thumbH);
+			r.fillRoundRect(SDL_FRect{trackX, viewport.y, 5.0f, trackH}, 2.5f, ui::withAlpha(theme_.border, 90));
+			r.fillRoundRect(SDL_FRect{trackX, thumbY, 5.0f, thumbH}, 2.5f, ui::pointInRect(mouseX_, mouseY_, viewport) ? theme_.textFaint : theme_.border);
 		}
 	}
 
-	void App::renderHistoryPanel()
+	void App::renderDetailsColumn()
 	{
 		ui::Renderer& r = *renderer_;
-		const float left = (float)windowW_ - 430.0f;
-		const float top = 106.0f;
-		const float w = 410.0f;
-		const float h = 320.0f;
-		std::shared_ptr<Sensor> sensor = sensors_.findById(selectedSensorId_);
-		std::vector<HistorySample> samples;
-		std::string label = "Temperature History";
-		double warn = 0, crit = 0;
-		if (sensor)
-		{
-			samples = monitor_ ? monitor_->historyFor(sensor->id()) : std::vector<HistorySample>{};
-			label = sensor->displayName();
-			if (sensor->warningThreshold())
-			{
-				warn = *sensor->warningThreshold();
-			}
-			if (sensor->criticalThreshold())
-			{
-				crit = *sensor->criticalThreshold();
-			}
-		}
-		ui::drawTemperatureChart(r, ui::Rect{left, top, w, h}, samples, theme_, warn, crit, label);
+		const Layout L = computeLayout(windowW_, windowH_);
+		const std::shared_ptr<Sensor> sensor = sensors_.findById(selectedSensorId_);
 
-		// info panel below
-		const DetailsRenameRects dr = detailsRenameRects(windowW_, windowH_);
-		const ui::Rect& info = dr.info;
-		ui::drawPanel(r, info, theme_);
-		r.drawText("Details", info.x + 10, info.y + 8, theme_.textDim, 13.0f);
+		// chart card
+		const ui::Rect& c = L.chart;
+		ui::drawPanel(r, c, theme_, false);
+		const float segW = 230.0f;
+		const ui::Rect seg{c.x + c.w - 16.0f - segW, c.y + 14.0f, segW, 30.0f};
+		std::vector<std::string> labels;
+		int active = -1, hoverIdx = -1;
+		const int nRanges = static_cast<int>(std::size(kHistoryRanges));
+		for (int i = 0; i < nRanges; ++i)
+		{
+			labels.emplace_back(kHistoryRanges[i].label);
+			if (kHistoryRanges[i].seconds == historyWindowSec_) active = i;
+			const ui::Rect sr = ui::segmentRect(seg, nRanges, i);
+			if (hovered(sr)) hoverIdx = i;
+			const int secs = kHistoryRanges[i].seconds;
+			addHit(sr, [this, secs](const SDL_MouseButtonEvent&) { setHistoryWindow(secs); });
+		}
+		ui::drawSegmented(r, seg, labels, active, hoverIdx, theme_);
+
 		if (sensor)
 		{
-			float yy = info.y + 40;
-			if (renamingSensor_ && renameSensorId_ == sensor->id())
+			const auto samples = monitor_ ? monitor_->historyFor(sensor->id()) : std::vector<HistorySample>{};
+			const auto st = sensor->status();
+			const ui::Color sc = statusColor(st);
+			r.drawText(fitText(r, sensor->displayName(), seg.x - c.x - 34.0f, 13.0f), c.x + 18.0f, c.y + 14.0f, theme_.textDim, 13.0f);
+			const std::string cur = sensor->available() ? formatTemp(sensor->current()) : "Unavailable";
+			r.drawText(cur, c.x + 18.0f, c.y + 34.0f, theme_.text, 22.0f);
+			const float pillX = c.x + 18.0f + r.textWidth(cur, 22.0f) + 10.0f;
+			ui::drawPill(r, pillX, c.y + 38.0f, 20.0f, statusText(st), sc, ui::withAlpha(sc, 26), 11.0f, true);
+
+			// range statistics under the segmented control
+			if (!samples.empty())
 			{
-				SDL_FRect ib{dr.inputBox.x, dr.inputBox.y, dr.inputBox.w, dr.inputBox.h};
-				r.fillRect(ib, ui::Color{18, 20, 26, 255});
-				r.drawRect(ib, theme_.accent);
-				const bool showCursor = ((SDL_GetTicks() / 500) % 2) == 0;
-				std::string shown = renameBuffer_;
-				const float maxInputW = dr.inputBox.w - 16.0f;
-				while (!shown.empty() && r.textWidth(shown + "|", 13.0f) > maxInputW)
+				double mn = samples.front().valueC, mx = mn, sum = 0.0;
+				for (const auto& s : samples)
 				{
-					std::size_t advance = 1;
-					while (advance < shown.size() && (static_cast<unsigned char>(shown[advance]) & 0xC0) == 0x80)
-					{
-						++advance;
-					}
-					shown.erase(0, advance);
+					mn = std::min(mn, s.valueC);
+					mx = std::max(mx, s.valueC);
+					sum += s.valueC;
 				}
-				if (showCursor)
-				{
-					shown.push_back('|');
-				}
-				const float ty = dr.inputBox.y + (dr.inputBox.h - r.textHeight(13.0f)) / 2.0f;
-				r.drawText(shown, dr.inputBox.x + 8.0f, ty, theme_.text, 13.0f);
-				ui::drawButton(r, dr.saveBtn, "Save", theme_, ui::pointInRect(mouseX_, mouseY_, dr.saveBtn), true);
-				ui::drawButton(r, dr.cancelBtn, "Cancel", theme_, ui::pointInRect(mouseX_, mouseY_, dr.cancelBtn), false);
-				ui::drawButton(r, dr.resetBtn, "Default", theme_, ui::pointInRect(mouseX_, mouseY_, dr.resetBtn), false);
-				yy = info.y + 124.0f;
+				char buf[96];
+				std::snprintf(buf, sizeof(buf), "min %.1f\xC2\xB0   avg %.1f\xC2\xB0   max %.1f\xC2\xB0", mn, sum / static_cast<double>(samples.size()), mx);
+				r.drawText(buf, seg.x + seg.w - r.textWidth(buf, 11.0f), c.y + 52.0f, theme_.textFaint, 11.0f);
 			}
-			else
+
+			ui::ChartOptions opt;
+			opt.warn = sensor->warningThreshold().value_or(0.0);
+			opt.crit = sensor->criticalThreshold().value_or(0.0);
+			opt.windowSec = static_cast<double>(historyWindowSec_);
+			if (!hoverBlocked_)
 			{
-				ui::drawButton(r, dr.renameBtn, "Rename", theme_, ui::pointInRect(mouseX_, mouseY_, dr.renameBtn), false);
-				r.drawText(fitText(r, std::string("Name: ") + sensor->displayName(), info.w - 20.0f, 12.0f), info.x + 10, yy, theme_.text, 12.0f);
-				yy += 24;
+				opt.mouseX = mouseX_;
+				opt.mouseY = mouseY_;
 			}
-			r.drawText(fitText(r, std::string("ID: ") + sensor->id(), info.w - 20.0f, 11.0f), info.x + 10, yy, theme_.textDim, 11.0f); yy += 20;
-			r.drawText(std::string("Source: ") + sensor->source(), info.x + 10, yy, theme_.textDim, 11.0f); yy += 20;
-			r.drawText(std::string("Category: ") + Sensor::categoryName(sensor->category()), info.x + 10, yy, theme_.textDim, 11.0f); yy += 20;
-			r.drawText(std::string("Current: ") + (sensor->available() ? formatTemp(sensor->current()) : "Unavailable"), info.x + 10, yy, theme_.text, 13.0f); yy += 22;
-			r.drawText(std::string("Min: ") + (sensor->hasValue() ? formatTemp(sensor->minValue()) : "--"), info.x + 10, yy, theme_.text, 12.0f); yy += 20;
-			r.drawText(std::string("Max: ") + (sensor->hasValue() ? formatTemp(sensor->maxValue()) : "--"), info.x + 10, yy, theme_.text, 12.0f); yy += 20;
-			if (sensor->warningThreshold())
-			{
-				r.drawText(std::string("Warning: ") + formatTemp(*sensor->warningThreshold()), info.x + 10, yy, theme_.warn, 12.0f); yy += 20;
-			}
-			if (sensor->criticalThreshold())
-			{
-				r.drawText(std::string("Critical: ") + formatTemp(*sensor->criticalThreshold()), info.x + 10, yy, theme_.crit, 12.0f); yy += 20;
-			}
-			yy += 8;
-			r.drawText("History range:", info.x + 10, yy, theme_.textDim, 12.0f); yy += 22;
-			std::vector<int> hws = {5,15,30,60};
-			float bx = info.x + 10;
-			for (int hw : hws)
-			{
-				ui::Rect b{bx, yy, 42, 24};
-				bool active = (historyWindowSec_ == hw*60);
-				ui::drawButton(r, b, std::to_string(hw) + "m", theme_, ui::pointInRect(mouseX_, mouseY_, b), active);
-				bx += 48;
-			}
+			ui::drawTemperatureChart(r, ui::Rect{c.x + 10.0f, c.y + 76.0f, c.w - 24.0f, c.h - 86.0f}, samples, theme_, opt);
 		}
 		else
 		{
-			r.drawText("Select a sensor to view details.", info.x + 10, info.y + 36, theme_.textDim, 12.0f);
+			const std::string msg = "Select a sensor to see its history";
+			r.drawText(msg, c.x + (c.w - r.textWidth(msg, 13.0f)) / 2.0f, c.y + c.h / 2.0f, theme_.textDim, 13.0f);
 		}
+
+		// details card
+		const ui::Rect& info = L.info;
+		if (info.h < 60.0f)
+		{
+			return;
+		}
+		ui::drawPanel(r, info, theme_, false);
+		r.drawText("Details", info.x + 18.0f, info.y + 16.0f, theme_.text, 13.0f);
+		if (!sensor)
+		{
+			r.drawText("Select a sensor to view details.", info.x + 18.0f, info.y + 46.0f, theme_.textDim, 12.0f);
+			return;
+		}
+
+		const SDL_Rect clip{static_cast<int>(info.x), static_cast<int>(info.y), static_cast<int>(info.w), static_cast<int>(info.h) - 6};
+		SDL_SetRenderClipRect(r.raw(), &clip);
+		hitClipActive_ = true;
+		hitClip_ = info;
+
+		float yy = info.y + 50.0f;
+		const bool renamingThis = renamingSensor_ && renameSensorId_ == sensor->id();
+		if (renamingThis)
+		{
+			const ui::Rect input{info.x + 18.0f, info.y + 48.0f, info.w - 36.0f, 32.0f};
+			r.fillRoundRect(ui::toFRect(input), theme_.radiusSmall, theme_.inset);
+			r.strokeRoundRect(ui::toFRect(input), theme_.radiusSmall, theme_.accent, 1.3f);
+			const bool showCursor = ((SDL_GetTicks() / 500) % 2) == 0;
+			std::string shown = renameBuffer_;
+			const float maxInputW = input.w - 20.0f;
+			while (!shown.empty() && r.textWidth(shown + "|", 13.0f) > maxInputW)
+			{
+				std::size_t advance = 1;
+				while (advance < shown.size() && (static_cast<unsigned char>(shown[advance]) & 0xC0) == 0x80)
+				{
+					++advance;
+				}
+				shown.erase(0, advance);
+			}
+			const float ty = input.y + (input.h - r.textHeight(13.0f)) / 2.0f;
+			r.drawText(shown, input.x + 10.0f, ty, theme_.text, 13.0f);
+			if (showCursor)
+			{
+				const float cx = input.x + 10.0f + r.textWidth(shown, 13.0f) + 1.0f;
+				r.fillRect(SDL_FRect{cx, input.y + 8.0f, 1.5f, input.h - 16.0f}, theme_.accent);
+			}
+			addHit(input, [](const SDL_MouseButtonEvent&) {}, false);
+
+			const float by = input.y + input.h + 10.0f;
+			const ui::Rect bSave{info.x + 18.0f, by, 80.0f, 30.0f};
+			const ui::Rect bCancel{bSave.x + bSave.w + 8.0f, by, 80.0f, 30.0f};
+			const ui::Rect bDefault{bCancel.x + bCancel.w + 8.0f, by, 84.0f, 30.0f};
+			ui::drawButtonEx(r, bSave, "Save", theme_, ui::ButtonKind::Primary, hovered(bSave));
+			ui::drawButtonEx(r, bCancel, "Cancel", theme_, ui::ButtonKind::Secondary, hovered(bCancel));
+			ui::drawButtonEx(r, bDefault, "Default", theme_, ui::ButtonKind::Ghost, hovered(bDefault));
+			addHit(bSave, [this](const SDL_MouseButtonEvent&) { commitRenameSensor(); });
+			addHit(bCancel, [this](const SDL_MouseButtonEvent&) { cancelRenameSensor(); });
+			addHit(bDefault, [this, sensor](const SDL_MouseButtonEvent&)
+			{
+				sensor->setDisplayName("");
+				saveConfig();
+				rebuildVisibleList();
+				setStatusMessage("Sensor name reset to default");
+				cancelRenameSensor();
+			});
+			yy = by + 42.0f;
+		}
+		else
+		{
+			const ui::Rect bRename{info.x + info.w - 18.0f - 78.0f, info.y + 10.0f, 78.0f, 28.0f};
+			ui::drawButtonEx(r, bRename, "Rename", theme_, ui::ButtonKind::Secondary, hovered(bRename), 12.0f);
+			addHit(bRename, [this, sensor](const SDL_MouseButtonEvent&) { beginRenameSensor(sensor); });
+		}
+
+		std::vector<std::tuple<std::string, std::string, ui::Color>> rows;
+		if (!renamingThis)
+		{
+			rows.emplace_back("Name", sensor->displayName(), theme_.text);
+		}
+		rows.emplace_back("Sensor ID", sensor->id(), theme_.textDim);
+		rows.emplace_back("Source", sensor->source(), theme_.textDim);
+		rows.emplace_back("Category", Sensor::categoryName(sensor->category()), theme_.text);
+		rows.emplace_back("Status", statusText(sensor->status()), statusColor(sensor->status()));
+		rows.emplace_back("Current", sensor->available() ? formatTemp(sensor->current()) : "Unavailable", theme_.text);
+		rows.emplace_back("Minimum", sensor->hasValue() ? formatTemp(sensor->minValue()) : "--", theme_.text);
+		rows.emplace_back("Maximum", sensor->hasValue() ? formatTemp(sensor->maxValue()) : "--", theme_.text);
+		if (sensor->warningThreshold())
+		{
+			rows.emplace_back("Warning at", formatTemp(*sensor->warningThreshold()), theme_.warn);
+		}
+		if (sensor->criticalThreshold())
+		{
+			rows.emplace_back("Critical at", formatTemp(*sensor->criticalThreshold()), theme_.crit);
+		}
+		const float rowH = 26.0f;
+		for (std::size_t i = 0; i < rows.size(); ++i)
+		{
+			const auto& [label, value, color] = rows[i];
+			if (i > 0)
+			{
+				r.fillRect(SDL_FRect{info.x + 18.0f, yy, info.w - 36.0f, 1.0f}, theme_.borderSoft);
+			}
+			const float ty = yy + (rowH - r.textHeight(12.0f)) / 2.0f;
+			r.drawText(label, info.x + 18.0f, ty, theme_.textDim, 12.0f);
+			const float labelW = 96.0f;
+			const std::string v = fitText(r, value, info.w - 36.0f - labelW, 12.0f);
+			r.drawText(v, info.x + info.w - 18.0f - r.textWidth(v, 12.0f), ty, color, 12.0f);
+			yy += rowH;
+		}
+
+		hitClipActive_ = false;
+		SDL_SetRenderClipRect(r.raw(), nullptr);
 	}
 
 	void App::renderSettingsPanel()
@@ -1112,110 +1276,253 @@ namespace sensorwatch
 			return;
 		}
 		ui::Renderer& r = *renderer_;
-		SDL_FRect overlay{210, 96, (float)windowW_ - 210, (float)windowH_ - 96};
-		r.fillRect(overlay, ui::Color{0,0,0,120});
-		ui::Rect panel{230, 116, (float)windowW_ - 260, (float)windowH_ - 156};
-		ui::drawPanel(r, panel, theme_, false);
-		r.drawText("Settings", panel.x + 20, panel.y + 14, theme_.text, 22.0f);
-		r.drawText("Refresh interval:", panel.x + 20, panel.y + 56, theme_.textDim, 12.0f);
-		std::vector<int> intervals = {500,1000,2000,5000,10000};
-		float bx = panel.x + 20;
-		float by = panel.y + 70;
-		for (int iv : intervals)
+		const float W = static_cast<float>(windowW_);
+		const float H = static_cast<float>(windowH_);
+		const ui::Rect overlay{0.0f, kTitleH, W, H - kTitleH};
+		r.fillRect(ui::toFRect(overlay), ui::Color{4, 6, 10, 165});
+		addHit(overlay, [this](const SDL_MouseButtonEvent&)
 		{
-			ui::Rect b{bx, by, 84, 36};
-			bool active = (config_.refreshIntervalMs == iv);
-			char label[32]; if (iv % 1000 == 0) std::snprintf(label,sizeof(label),"%ds", iv/1000); else std::snprintf(label,sizeof(label),"%dms", iv);
-			ui::drawButton(r, b, label, theme_, ui::pointInRect(mouseX_, mouseY_, b), active);
-			bx += 92;
-		}
+			showSettings_ = false;
+			rebuildVisibleList();
+		}, false);
 
-		r.drawText("History window:", panel.x + 20, panel.y + 120, theme_.textDim, 12.0f);
-		std::vector<int> hws = {5,15,30,60};
-		bx = panel.x + 20; by = panel.y + 132;
-		for (int hw : hws)
+		const float pw = std::min(760.0f, W - 80.0f);
+		const float ph = H - kTitleH - 60.0f;
+		const ui::Rect p{std::round((W - pw) / 2.0f), kTitleH + 30.0f, pw, ph};
+		r.fillRoundRect(SDL_FRect{p.x - 6.0f, p.y + 2.0f, p.w + 12.0f, p.h + 14.0f}, 18.0f, ui::Color{0, 0, 0, 70});
+		r.fillRoundRect(ui::toFRect(p), 14.0f, theme_.panel);
+		r.strokeRoundRect(ui::toFRect(p), 14.0f, theme_.border, 1.0f);
+		addHit(p, [](const SDL_MouseButtonEvent&) {}, false);
+
+		const float x = p.x + 26.0f;
+		const float right = p.x + p.w - 26.0f;
+		r.drawText("Settings", x, p.y + 22.0f, theme_.text, 20.0f);
+		const ui::Rect bClose{right - 76.0f, p.y + 18.0f, 76.0f, 30.0f};
+		ui::drawButtonEx(r, bClose, "Close", theme_, ui::ButtonKind::Secondary, ui::pointInRect(mouseX_, mouseY_, bClose));
+		addHit(bClose, [this](const SDL_MouseButtonEvent&)
 		{
-			ui::Rect b{bx, by, 46, 26};
-			bool active = (historyWindowSec_ == hw*60);
-			ui::drawButton(r, b, std::to_string(hw) + "m", theme_, ui::pointInRect(mouseX_, mouseY_, b), active);
-			bx += 52;
-		}
-
-		ui::Rect tMon{panel.x+20, panel.y+188, 240, 36};
-		ui::drawButton(r, tMon, monitoringEnabled_ ? "Monitoring: ON" : "Monitoring: OFF", theme_, ui::pointInRect(mouseX_, mouseY_, tMon), monitoringEnabled_);
-		ui::Rect tNotif{panel.x+272, panel.y+188, 240, 36};
-		ui::drawButton(r, tNotif, config_.enableNotifications ? "Notifications: ON" : "Notifications: OFF", theme_, ui::pointInRect(mouseX_, mouseY_, tNotif), config_.enableNotifications);
-		ui::Rect tAuto{panel.x+20, panel.y+232, 280, 36};
-		ui::drawButton(r, tAuto, config_.startWithSystem ? "Start with system: ON" : "Start with system: OFF", theme_, ui::pointInRect(mouseX_, mouseY_, tAuto), config_.startWithSystem);
-
-		r.drawText("Sensor visibility (click to toggle):", panel.x + 20, panel.y + 268, theme_.textDim, 12.0f);
-		auto all = sensors_.all();
-		std::sort(all.begin(), all.end(), [](auto& a, auto& b)
-		{
-			return a->displayName() < b->displayName();
+			showSettings_ = false;
+			rebuildVisibleList();
 		});
-		float ly = panel.y + 282;
-		int shown = 0;
-		for (auto& s : all)
+		r.fillRect(SDL_FRect{p.x, p.y + 64.0f, p.w, 1.0f}, theme_.borderSoft);
+
+		auto rowLabel = [&](float y, const std::string& title, const std::string& desc)
 		{
-			if (shown >= 18)
+			r.drawText(title, x, y + 2.0f, theme_.text, 13.0f);
+			r.drawText(desc, x, y + 21.0f, theme_.textDim, 11.0f);
+		};
+
+		// refresh interval
+		float y = p.y + 82.0f;
+		rowLabel(y, "Refresh interval", "How often the sensors are polled");
+		{
+			const ui::Rect seg{right - 320.0f, y + 2.0f, 320.0f, 32.0f};
+			std::vector<std::string> labels;
+			int active = -1, hoverIdx = -1;
+			const int n = static_cast<int>(std::size(kIntervals));
+			for (int i = 0; i < n; ++i)
 			{
-				r.drawText("... more sensors available in config", panel.x + 20, ly, theme_.textDim, 11.0f); break;
+				const int iv = kIntervals[i];
+				labels.push_back(formatInterval(iv));
+				if (config_.refreshIntervalMs == iv) active = i;
+				const ui::Rect sr = ui::segmentRect(seg, n, i);
+				if (ui::pointInRect(mouseX_, mouseY_, sr)) hoverIdx = i;
+				addHit(sr, [this, iv](const SDL_MouseButtonEvent&)
+				{
+					config_.refreshIntervalMs = iv;
+					applyConfigToRuntime();
+					saveConfig();
+				});
 			}
-			ui::Rect rr{panel.x + 20, ly, panel.w - 40, 22};
-			SDL_FRect bg{rr.x, rr.y, rr.w, rr.h};
-			r.fillRect(bg, (shown % 2 == 0) ? ui::Color{30,33,40,255} : ui::Color{26,29,35,255});
-			ui::Rect box{rr.x + 4, rr.y + 3, 16, 16};
-			SDL_FRect vb{box.x, box.y, box.w, box.h};
-			r.fillRect(vb, ui::Color{18,20,24,255});
-			r.drawRect(vb, theme_.border);
-			if (s->visible())
-			{
-				SDL_FRect in{box.x+3, box.y+3, box.w-6, box.h-6}; r.fillRect(in, theme_.accent);
-			}
-			std::string name = s->displayName();
-			if (name.size() > 52)
-			{
-				name = name.substr(0, 49) + "...";
-			}
-			r.drawText(name, rr.x + 28, rr.y + 3, s->visible() ? theme_.text : theme_.textDim, 12.0f);
-			r.drawText(Sensor::categoryName(s->category()), rr.x + rr.w - 120, rr.y + 3, theme_.textDim, 11.0f);
-			ly += 22;
-			shown++;
+			ui::drawSegmented(r, seg, labels, active, hoverIdx, theme_);
 		}
-		r.drawText("Esc: close settings   F5: rescan sensors   R: reset min/max", panel.x + 20, panel.y + panel.h - 26, theme_.textDim, 11.0f);
+
+		// history range
+		y += 52.0f;
+		rowLabel(y, "Chart history range", "Time span shown in the temperature chart");
+		{
+			const ui::Rect seg{right - 280.0f, y + 2.0f, 280.0f, 32.0f};
+			std::vector<std::string> labels;
+			int active = -1, hoverIdx = -1;
+			const int n = static_cast<int>(std::size(kHistoryRanges));
+			for (int i = 0; i < n; ++i)
+			{
+				const int secs = kHistoryRanges[i].seconds;
+				labels.emplace_back(secs == 0 ? "All time" : kHistoryRanges[i].label);
+				if (historyWindowSec_ == secs) active = i;
+				const ui::Rect sr = ui::segmentRect(seg, n, i);
+				if (ui::pointInRect(mouseX_, mouseY_, sr)) hoverIdx = i;
+				addHit(sr, [this, secs](const SDL_MouseButtonEvent&) { setHistoryWindow(secs); });
+			}
+			ui::drawSegmented(r, seg, labels, active, hoverIdx, theme_, 11.0f);
+		}
+
+		// toggles
+		struct ToggleRow
+		{
+			const char* title;
+			const char* desc;
+			bool on;
+			std::function<void()> action;
+		};
+		const ToggleRow toggles[] = {
+			{"Monitoring", "Keep polling sensors, also while the window is hidden", monitoringEnabled_, [this]() { setMonitoringEnabled(!monitoringEnabled_); }},
+			{"Desktop notifications", "Notify when a sensor reaches its warning or critical level", config_.enableNotifications, [this]()
+				{
+					config_.enableNotifications = !config_.enableNotifications;
+					notifications_.setEnabled(config_.enableNotifications);
+					saveConfig();
+				}},
+			{"Start with system", "Launch SensorWatch minimized to the tray after login", config_.startWithSystem, [this]()
+				{
+					config_.startWithSystem = !config_.startWithSystem;
+					if (config_.startWithSystem) Autostart::enable(execPath_); else Autostart::disable();
+					saveConfig();
+				}},
+		};
+		y += 52.0f;
+		for (const auto& t : toggles)
+		{
+			const ui::Rect row{p.x + 12.0f, y - 6.0f, p.w - 24.0f, 46.0f};
+			const bool hover = ui::pointInRect(mouseX_, mouseY_, row);
+			if (hover)
+			{
+				r.fillRoundRect(ui::toFRect(row), theme_.radiusSmall, ui::withAlpha(theme_.panelAlt, 160));
+			}
+			rowLabel(y, t.title, t.desc);
+			ui::drawToggle(r, ui::Rect{right - 40.0f, y + 6.0f, 40.0f, 22.0f}, t.on, hover, theme_);
+			auto action = t.action;
+			addHit(row, [action](const SDL_MouseButtonEvent&) { action(); });
+			y += 50.0f;
+		}
+
+		// sensor visibility
+		y += 6.0f;
+		r.fillRect(SDL_FRect{p.x, y, p.w, 1.0f}, theme_.borderSoft);
+		y += 16.0f;
+		r.drawText("Sensor visibility", x, y, theme_.text, 13.0f);
+		const std::string hint = "Unchecked sensors are hidden from the list";
+		r.drawText(hint, right - r.textWidth(hint, 11.0f), y + 2.0f, theme_.textDim, 11.0f);
+		y += 26.0f;
+
+		const float footerH = 46.0f;
+		const ui::Rect vp{p.x + 14.0f, y, p.w - 28.0f, std::max(0.0f, p.y + p.h - footerH - y)};
+		settingsListViewport_ = vp;
+		auto all = sensors_.all();
+		std::sort(all.begin(), all.end(), [](auto& a, auto& b) { return a->displayName() < b->displayName(); });
+		const float rowH = 32.0f;
+		const float contentH = static_cast<float>(all.size()) * rowH;
+		settingsMaxScroll_ = std::max(0.0f, contentH - vp.h);
+		settingsScrollY_ = std::clamp(settingsScrollY_, 0.0f, settingsMaxScroll_);
+		if (vp.h > 0.0f)
+		{
+			const SDL_Rect clip{static_cast<int>(vp.x), static_cast<int>(vp.y), static_cast<int>(vp.w), static_cast<int>(vp.h)};
+			SDL_SetRenderClipRect(r.raw(), &clip);
+			hitClipActive_ = true;
+			hitClip_ = vp;
+			float ly = vp.y - settingsScrollY_;
+			const float listW = vp.w - (settingsMaxScroll_ > 0.0f ? 12.0f : 0.0f);
+			for (const auto& s : all)
+			{
+				const ui::Rect rr{vp.x, ly, listW, rowH};
+				ly += rowH;
+				if (rr.y + rr.h < vp.y || rr.y > vp.y + vp.h)
+				{
+					continue;
+				}
+				const bool hover = hovered(rr);
+				if (hover)
+				{
+					r.fillRoundRect(ui::toFRect(rr), theme_.radiusSmall, theme_.panelAlt);
+				}
+				ui::drawCheckbox(r, ui::Rect{rr.x + 10.0f, rr.y + 7.0f, 18.0f, 18.0f}, s->visible(), hover, theme_);
+				const std::string cat = Sensor::categoryName(s->category());
+				const float catW = r.textWidth(cat, 11.0f);
+				r.drawText(fitText(r, s->displayName(), rr.w - 60.0f - catW, 13.0f), rr.x + 38.0f, rr.y + (rowH - r.textHeight(13.0f)) / 2.0f, s->visible() ? theme_.text : theme_.textDim, 13.0f);
+				r.drawText(cat, rr.x + rr.w - 12.0f - catW, rr.y + (rowH - r.textHeight(11.0f)) / 2.0f, theme_.textFaint, 11.0f);
+				const std::shared_ptr<Sensor> sensor = s;
+				addHit(rr, [this, sensor](const SDL_MouseButtonEvent&)
+				{
+					sensor->setVisible(!sensor->visible());
+					saveConfig();
+					rebuildVisibleList();
+				});
+			}
+			hitClipActive_ = false;
+			SDL_SetRenderClipRect(r.raw(), nullptr);
+			if (settingsMaxScroll_ > 0.0f)
+			{
+				const float thumbH = std::max(30.0f, vp.h * (vp.h / contentH));
+				const float thumbY = vp.y + (settingsScrollY_ / settingsMaxScroll_) * (vp.h - thumbH);
+				r.fillRoundRect(SDL_FRect{vp.x + vp.w - 5.0f, vp.y, 5.0f, vp.h}, 2.5f, ui::withAlpha(theme_.border, 90));
+				r.fillRoundRect(SDL_FRect{vp.x + vp.w - 5.0f, thumbY, 5.0f, thumbH}, 2.5f, theme_.textFaint);
+			}
+		}
+
+		// keyboard hints
+		r.fillRect(SDL_FRect{p.x, p.y + p.h - footerH, p.w, 1.0f}, theme_.borderSoft);
+		const std::pair<const char*, const char*> keys[] = {{"Esc", "close"}, {"F5", "rescan"}, {"R", "reset min/max"}, {"F2", "rename"}, {"F11", "maximize"}};
+		float kx = x;
+		const float ky = p.y + p.h - footerH + 12.0f;
+		for (const auto& [key, desc] : keys)
+		{
+			const float kw = r.textWidth(key, 11.0f) + 12.0f;
+			const SDL_FRect cap{kx, ky, kw, 21.0f};
+			r.fillRoundRect(cap, 5.0f, theme_.inset);
+			r.strokeRoundRect(cap, 5.0f, theme_.border, 1.0f);
+			r.drawText(key, kx + 6.0f, ky + (21.0f - r.textHeight(11.0f)) / 2.0f, theme_.text, 11.0f);
+			kx += kw + 6.0f;
+			r.drawText(desc, kx, ky + (21.0f - r.textHeight(11.0f)) / 2.0f, theme_.textDim, 11.0f);
+			kx += r.textWidth(desc, 11.0f) + 18.0f;
+		}
 	}
 
 	void App::renderStatusBar()
 	{
 		ui::Renderer& r = *renderer_;
-		SDL_FRect bar{210, (float)windowH_ - 28, (float)windowW_ - 210, 28};
-		r.fillRect(bar, ui::Color{24, 27, 33, 255});
-		r.drawLine(210, (float)windowH_ - 28, (float)windowW_, (float)windowH_ - 28, theme_.border);
-		std::string left = "Sensors: " + std::to_string(sensors_.all().size()) + "   Interval: " + std::to_string(config_.refreshIntervalMs) + " ms";
-		r.drawText(left, 220, (float)windowH_ - 20, theme_.textDim, 11.0f);
-		std::string right = "Config: " + configPath_;
+		const float W = static_cast<float>(windowW_);
+		const float H = static_cast<float>(windowH_);
+		r.fillRect(SDL_FRect{kSidebarW, H - kStatusH, W - kSidebarW, kStatusH}, theme_.chrome);
+		r.fillRect(SDL_FRect{kSidebarW, H - kStatusH, W - kSidebarW, 1.0f}, theme_.borderSoft);
+		const float baseline = H - kStatusH / 2.0f + 4.0f;
+		drawMetaLine(r, kSidebarW + kPad, baseline, {
+			{std::to_string(sensors_.all().size()) + " sensors detected", theme_.textDim},
+			{"interval " + formatInterval(config_.refreshIntervalMs), theme_.textDim},
+			{"history " + historyLabel(historyWindowSec_), theme_.textDim},
+		}, theme_.textFaint, 11.0f);
+
+		std::string right = configPath_;
+		ui::Color rc = theme_.textFaint;
 		if (!statusMessage_.empty())
 		{
-			auto age = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - statusMessageTime_).count();
+			const auto age = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - statusMessageTime_).count();
 			if (age < 5)
 			{
 				right = statusMessage_;
+				rc = theme_.text;
 			}
 		}
-		r.drawText(right, std::max(220.0f, (float)windowW_ - r.textWidth(right, 11.0f) - 12), (float)windowH_ - 20, theme_.textDim, 11.0f);
+		right = fitText(r, right, W * 0.45f, 11.0f);
+		r.drawText(right, W - kPad - r.textWidth(right, 11.0f), baseline - r.textAscent(11.0f), rc, 11.0f);
 	}
 
 	void App::render()
 	{
+		hits_.clear();
+		hitClipActive_ = false;
 		renderer_->clear(theme_.bg);
+		hoverBlocked_ = showSettings_;
 		renderSidebar();
-		renderTopBar();
+		renderHeader();
 		renderSensorList();
-		renderHistoryPanel();
-		renderSettingsPanel();
+		renderDetailsColumn();
 		renderStatusBar();
+		hoverBlocked_ = false;
+		renderSettingsPanel();
+		renderTitleBar();
+		renderWindowFrame();
 		renderer_->present();
+		updateCursor();
 	}
 
 	void App::update(float /*dt*/)
@@ -1345,30 +1652,37 @@ namespace sensorwatch
 			std::cerr << "SDL_CreateWindow failed: " << SDL_GetError() << "\n";
 			return 1;
 		}
-		SDL_SetWindowHitTest(window_, [](SDL_Window* /*win*/, const SDL_Point* area, void* data) -> SDL_HitTestResult {
+		SDL_SetWindowMinimumSize(window_, kMinWindowW, kMinWindowH);
+		SDL_SetWindowHitTest(window_, [](SDL_Window* win, const SDL_Point* area, void* data) -> SDL_HitTestResult {
 			auto* self = static_cast<App*>(data);
 			const int w = self->windowW_;
 			const int h = self->windowH_;
 			const int x = area->x;
 			const int y = area->y;
-			const int border = 6;
-			const bool left = x < border;
-			const bool right = x >= w - border;
-			const bool topEdge = y < border;
-			const bool bottom = y >= h - border;
-			if (topEdge && left) return SDL_HITTEST_RESIZE_TOPLEFT;
-			if (topEdge && right) return SDL_HITTEST_RESIZE_TOPRIGHT;
-			if (bottom && left) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
-			if (bottom && right) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
-			if (left) return SDL_HITTEST_RESIZE_LEFT;
-			if (right) return SDL_HITTEST_RESIZE_RIGHT;
-			if (bottom) return SDL_HITTEST_RESIZE_BOTTOM;
-			if (topEdge) return SDL_HITTEST_RESIZE_TOP;
-			const int titleH = 40;
-			const int buttonsW = 96;
+			const bool maximized = (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
+			if (!maximized)
+			{
+				const int border = 6;
+				const bool left = x < border;
+				const bool right = x >= w - border;
+				const bool topEdge = y < border;
+				const bool bottom = y >= h - border;
+				if (topEdge && left) return SDL_HITTEST_RESIZE_TOPLEFT;
+				if (topEdge && right) return SDL_HITTEST_RESIZE_TOPRIGHT;
+				if (bottom && left) return SDL_HITTEST_RESIZE_BOTTOMLEFT;
+				if (bottom && right) return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
+				if (left) return SDL_HITTEST_RESIZE_LEFT;
+				if (right) return SDL_HITTEST_RESIZE_RIGHT;
+				if (bottom) return SDL_HITTEST_RESIZE_BOTTOM;
+				if (topEdge) return SDL_HITTEST_RESIZE_TOP;
+			}
+			const int titleH = static_cast<int>(kTitleH);
+			const int buttonsW = static_cast<int>(kWinBtnW * 3.0f);
 			if (y >= 0 && y < titleH && x < (w - buttonsW)) return SDL_HITTEST_DRAGGABLE;
 			return SDL_HITTEST_NORMAL;
 		}, this);
+		cursorDefault_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+		cursorPointer_ = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
 		sdlRenderer_ = SDL_CreateRenderer(window_, nullptr);
 		if (!sdlRenderer_)
 		{
@@ -1407,6 +1721,7 @@ namespace sensorwatch
 			update(dt);
 			if (windowVisible_)
 			{
+				maximized_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_MAXIMIZED) != 0;
 				render();
 			}
 			else
