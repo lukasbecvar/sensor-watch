@@ -60,6 +60,8 @@ namespace sensorwatch
 			void requestClose();
 			void saveConfig();
 			void applyConfigToRuntime();
+			void applyWarningThreshold();
+			void setWarningTemp(double c);
 			void rebuildVisibleList();
 			std::vector<std::shared_ptr<Sensor>> listedSensors() const;
 			void beginRenameSensor(const std::shared_ptr<Sensor>& sensor);

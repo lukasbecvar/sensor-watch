@@ -10,6 +10,17 @@ TEST(ConfigTest, DefaultsAreSane)
 	EXPECT_EQ(cfg.refreshIntervalMs, 2000);
 	EXPECT_EQ(cfg.historyMinutesDefault, 15);
 	EXPECT_TRUE(cfg.enableNotifications);
+	EXPECT_DOUBLE_EQ(cfg.warningTempC, 90.0);
+}
+
+TEST(ConfigTest, WarningTempParsedClampedAndSaved)
+{
+	EXPECT_DOUBLE_EQ(Config::parse("[app]\nwarning_temp_c = 85\n").warningTempC, 85.0);
+	EXPECT_DOUBLE_EQ(Config::parse("[app]\nwarning_temp_c = 5\n").warningTempC, kWarningTempMinC);
+	EXPECT_DOUBLE_EQ(Config::parse("[app]\nwarning_temp_c = 500\n").warningTempC, kWarningTempMaxC);
+	AppConfig cfg;
+	cfg.warningTempC = 77.0;
+	EXPECT_DOUBLE_EQ(Config::parse(Config::serialize(cfg)).warningTempC, 77.0);
 }
 
 TEST(ConfigTest, ParseBasicValues)

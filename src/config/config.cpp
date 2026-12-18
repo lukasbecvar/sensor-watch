@@ -191,6 +191,10 @@ namespace sensorwatch
 				{
 					cfg.alarmCooldownSeconds = std::max(0, parseInt(value, cfg.alarmCooldownSeconds));
 				}
+				else if (key == "warning_temp_c")
+				{
+					cfg.warningTempC = parseDouble(value, cfg.warningTempC);
+				}
 			}
 			else if (!currentSensorId.empty())
 			{
@@ -237,6 +241,7 @@ namespace sensorwatch
 		}
 
 		// sanitize
+		cfg.warningTempC = std::clamp(cfg.warningTempC, kWarningTempMinC, kWarningTempMaxC);
 		if (cfg.refreshIntervalMs < 100)
 		{
 			cfg.refreshIntervalMs = 100;
@@ -311,7 +316,8 @@ namespace sensorwatch
 		o << "log_max_bytes = " << cfg.logMaxBytes << "\n";
 		o << "log_max_files = " << cfg.logMaxFiles << "\n";
 		o << "history_minutes_default = " << cfg.historyMinutesDefault << "\n";
-		o << "alarm_cooldown_seconds = " << cfg.alarmCooldownSeconds << "\n\n";
+		o << "alarm_cooldown_seconds = " << cfg.alarmCooldownSeconds << "\n";
+		o << "warning_temp_c = " << cfg.warningTempC << "\n\n";
 
 		for (const auto& kv : cfg.sensors)
 		{

@@ -296,6 +296,7 @@ namespace sensorwatch
 		sensors_.addProvider(std::make_unique<ThermalZoneProvider>());
 		sensors_.discover();
 		sensors_.applyConfigs(config_.sensors);
+		applyWarningThreshold();
 		monitor_ = std::make_unique<Monitor>(sensors_);
 		monitor_->setIntervalMs(config_.refreshIntervalMs);
 		historyWindowSec_ = config_.historyMinutesDefault * 60;
@@ -411,6 +412,7 @@ namespace sensorwatch
 		cancelRenameSensor();
 		sensors_.discover();
 		sensors_.applyConfigs(config_.sensors);
+		applyWarningThreshold();
 		rebuildVisibleList();
 		setStatusMessage("Sensors refreshed");
 	}
@@ -535,6 +537,36 @@ namespace sensorwatch
 		if (monitor_) monitor_->setIntervalMs(config_.refreshIntervalMs);
 		notifications_.setEnabled(config_.enableNotifications);
 		alarms_.setCooldownSeconds(config_.alarmCooldownSeconds);
+	}
+
+	void App::applyWarningThreshold()
+	{
+		// storage drives run cooler and keep their own provider limits
+		const double warn = config_.warningTempC;
+		const double crit = std::max(95.0, warn + 5.0);
+		for (const auto& s : sensors_.all())
+		{
+			if (!s || s->category() == SensorCategory::Storage)
+			{
+				continue;
+			}
+			const auto w = s->warningThreshold();
+			const auto c = s->criticalThreshold();
+			// a threshold disabled in the config stays disabled
+			s->setThresholds(w ? std::optional<double>(warn) : std::nullopt, c ? std::optional<double>(crit) : std::nullopt);
+		}
+	}
+
+	void App::setWarningTemp(double c)
+	{
+		c = std::clamp(std::round(c), kWarningTempMinC, kWarningTempMaxC);
+		if (c == config_.warningTempC)
+		{
+			return;
+		}
+		config_.warningTempC = c;
+		applyWarningThreshold();
+		saveConfig();
 	}
 
 	void App::beginRenameSensor(const std::shared_ptr<Sensor>& sensor)
@@ -1421,6 +1453,33 @@ namespace sensorwatch
 				addHit(sr, [this, secs](const SDL_MouseButtonEvent&) { setHistoryWindow(secs); });
 			}
 			ui::drawSegmented(r, seg, labels, active, hoverIdx, theme_, 11.0f);
+		}
+
+		// warning temperature stepper
+		y += 52.0f;
+		rowLabel(y, "Warning temperature", "CPU, GPU and board sensors; storage drives keep their own limits");
+		{
+			const float bw = 32.0f;
+			const float valW = 76.0f;
+			const ui::Rect bPlus{right - bw, y + 2.0f, bw, 32.0f};
+			const ui::Rect val{bPlus.x - 6.0f - valW, y + 2.0f, valW, 32.0f};
+			const ui::Rect bMinus{val.x - 6.0f - bw, y + 2.0f, bw, 32.0f};
+			const bool canDec = config_.warningTempC > kWarningTempMinC;
+			const bool canInc = config_.warningTempC < kWarningTempMaxC;
+			ui::drawButtonEx(r, bMinus, "-", theme_, ui::ButtonKind::Secondary, canDec && ui::pointInRect(mouseX_, mouseY_, bMinus), 15.0f);
+			ui::drawButtonEx(r, bPlus, "+", theme_, ui::ButtonKind::Secondary, canInc && ui::pointInRect(mouseX_, mouseY_, bPlus), 15.0f);
+			r.fillRoundRect(ui::toFRect(val), theme_.radiusSmall, theme_.inset);
+			r.strokeRoundRect(ui::toFRect(val), theme_.radiusSmall, theme_.border, 1.0f);
+			ui::drawTextCentered(r, val, formatTemp(config_.warningTempC), theme_.warn, 13.0f);
+			// shift-click steps by 5
+			addHit(bMinus, [this](const SDL_MouseButtonEvent&)
+			{
+				setWarningTemp(config_.warningTempC - ((SDL_GetModState() & SDL_KMOD_SHIFT) ? 5.0 : 1.0));
+			});
+			addHit(bPlus, [this](const SDL_MouseButtonEvent&)
+			{
+				setWarningTemp(config_.warningTempC + ((SDL_GetModState() & SDL_KMOD_SHIFT) ? 5.0 : 1.0));
+			});
 		}
 
 		// toggles
