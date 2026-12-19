@@ -30,7 +30,7 @@ namespace sensorwatch
 		std::string logLevel = "INFO";
 		size_t logMaxBytes = 1024 * 1024;
 		int logMaxFiles = 3;
-		int historyMinutesDefault = 15; // 5/15/30/60, 0 = all time
+		int historyMinutesDefault = 15; // 5/15/30/60/180/720, 0 = all time
 		int alarmCooldownSeconds = 60;
 		double warningTempC = 90.0; // warning level for CPU/GPU/board sensors (storage keeps its own)
 		std::map<std::string, SensorConfig> sensors; // per sensor config keyed by sensor id

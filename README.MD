@@ -11,7 +11,7 @@ SensorWatch is a native Linux desktop hardware monitoring application written in
 - CPU, GPU, storage, motherboard, and other sensor categories
 - Per-sensor current / minimum / maximum temperature tracking
 - Configurable refresh interval (500 ms, 1 s, 2 s, 5 s, 10 s)
-- In-memory temperature history (5 / 15 / 30 / 60 minutes)
+- In-memory temperature history (5 / 15 / 30 minutes, 1 / 3 / 12 hours or the whole session)
 - Configurable warning/critical alarms with cooldown and recovery notifications
 - Desktop notifications via DBus (Freedesktop Notifications)
 - System tray integration via StatusNotifierItem (SNI) over DBus with right-click context menu: open/hide dashboard, pause/resume monitoring, toggle start-with-system, exit

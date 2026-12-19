@@ -42,7 +42,7 @@ namespace sensorwatch
 			int seconds; // 0 = all time
 		};
 		constexpr HistoryRange kHistoryRanges[] = {
-			{"5m", 300}, {"15m", 900}, {"30m", 1800}, {"1h", 3600}, {"All", 0},
+			{"5m", 300}, {"15m", 900}, {"30m", 1800}, {"1h", 3600}, {"3h", 10800}, {"12h", 43200}, {"All", 0},
 		};
 		constexpr int kIntervals[] = {500, 1000, 2000, 5000, 10000};
 
@@ -1184,7 +1184,7 @@ namespace sensorwatch
 		// chart card
 		const ui::Rect& c = L.chart;
 		ui::drawPanel(r, c, theme_, false);
-		const float segW = std::clamp(c.w * 0.5f - 20.0f, 170.0f, 230.0f);
+		const float segW = std::clamp(c.w * 0.6f - 20.0f, 230.0f, 310.0f);
 		const ui::Rect seg{c.x + c.w - 16.0f - segW, c.y + 14.0f, segW, 30.0f};
 		std::vector<std::string> labels;
 		int active = -1, hoverIdx = -1;
@@ -1439,7 +1439,7 @@ namespace sensorwatch
 		y += 52.0f;
 		rowLabel(y, "Chart history range", "Time span shown in the temperature chart");
 		{
-			const ui::Rect seg{right - 280.0f, y + 2.0f, 280.0f, 32.0f};
+			const ui::Rect seg{right - 380.0f, y + 2.0f, 380.0f, 32.0f};
 			std::vector<std::string> labels;
 			int active = -1, hoverIdx = -1;
 			const int n = static_cast<int>(std::size(kHistoryRanges));

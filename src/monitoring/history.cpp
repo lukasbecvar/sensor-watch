@@ -85,20 +85,11 @@ namespace sensorwatch
 
 	std::vector<HistorySample> HistoryBuffer::samples(std::chrono::seconds window) const
 	{
-		std::lock_guard<std::mutex> lock(mu_);
-		std::vector<HistorySample> out;
-		if (data_.empty())
-		{
-			return out;
-		}
-		auto now = Clock::now();
-		auto cutoff = now - window;
-		out.reserve(data_.size());
-		for (const auto& s : data_)
-		{
-			if (s.t >= cutoff) out.push_back(s);
-		}
-		return out;
+		const auto cutoff = Clock::now() - window;
+		std::vector<HistorySample> all = allSamples();
+		const auto first = std::lower_bound(all.begin(), all.end(), cutoff, [](const HistorySample& s, Clock::time_point t) { return s.t < t; });
+		all.erase(all.begin(), first);
+		return all;
 	}
 
 	std::vector<HistorySample> HistoryBuffer::allSamples() const

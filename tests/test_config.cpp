@@ -47,6 +47,8 @@ TEST(ConfigTest, HistoryAllTimeIsAccepted)
 {
 	AppConfig cfg = Config::parse("[app]\nhistory_minutes_default = 0\n");
 	EXPECT_EQ(cfg.historyMinutesDefault, 0);
+	EXPECT_EQ(Config::parse("[app]\nhistory_minutes_default = 180\n").historyMinutesDefault, 180);
+	EXPECT_EQ(Config::parse("[app]\nhistory_minutes_default = 720\n").historyMinutesDefault, 720);
 	AppConfig bad = Config::parse("[app]\nhistory_minutes_default = 7\n");
 	EXPECT_EQ(bad.historyMinutesDefault, 15);
 }

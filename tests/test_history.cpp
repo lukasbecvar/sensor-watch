@@ -18,11 +18,13 @@ TEST(HistoryTest, PushAndSample)
 
 TEST(HistoryTest, Bounded)
 {
+	// explicit 1s spacing keeps the partial long-term bucket after the raw start
 	HistoryBuffer h(3);
-	h.push(1.0);
-	h.push(2.0);
-	h.push(3.0);
-	h.push(4.0);
+	const auto t0 = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+	h.pushAt(t0, 1.0);
+	h.pushAt(t0 + std::chrono::seconds(1), 2.0);
+	h.pushAt(t0 + std::chrono::seconds(2), 3.0);
+	h.pushAt(t0 + std::chrono::seconds(3), 4.0);
 	auto s = h.samples(std::chrono::seconds(60));
 	ASSERT_EQ(s.size(), 3u);
 	EXPECT_DOUBLE_EQ(s[0].valueC, 2.0);
@@ -99,4 +101,26 @@ TEST(HistoryTest, ClearResetsEverything)
 	h.clear();
 	EXPECT_EQ(h.longTermSize(), 0u);
 	EXPECT_TRUE(h.allSamples().empty());
+}
+
+TEST(HistoryTest, WindowLongerThanRawUsesLongTermBuckets)
+{
+	using namespace std::chrono;
+	// raw keeps only 60 samples (1 min at 1 sample/s), long-term buckets of 10s
+	HistoryBuffer h(60, 4096, seconds(10));
+	const auto t0 = steady_clock::now() - hours(5);
+	for (int i = 0; i < 5 * 3600; ++i)
+	{
+		h.pushAt(t0 + seconds(i), 50.0);
+	}
+	const auto now = steady_clock::now();
+	auto s = h.samples(hours(3));
+	ASSERT_GT(s.size(), 60u);
+	// covers (almost) the full 3h, but nothing older
+	EXPECT_GE(s.front().t, now - hours(3));
+	EXPECT_LE(s.front().t, now - hours(3) + seconds(30));
+	for (size_t i = 1; i < s.size(); ++i)
+	{
+		EXPECT_LT(s[i - 1].t, s[i].t);
+	}
 }
